@@ -218,7 +218,11 @@ public sealed class TabManager
     }
 
     /// <summary>重新加载 / 停止（工具栏、F5、Ctrl+R 共用）。引擎丢失时重建。</summary>
-    public void ReloadTab(BrowserTab? tab)
+    /// <param name="stopWhenLoading">
+    /// 正在加载时是否变成「停止」——工具栏刷新按钮的双态语义。F5 / Ctrl+R 这类键盘刷新传
+    /// <c>false</c>：它们应当总是重新加载，而不是停止。
+    /// </param>
+    public void ReloadTab(BrowserTab? tab, bool stopWhenLoading = true)
     {
         if (tab is null)
         {
@@ -231,7 +235,7 @@ public sealed class TabManager
             return;
         }
 
-        if (tab.IsLoading)
+        if (stopWhenLoading && tab.IsLoading)
         {
             tab.Stop();
         }

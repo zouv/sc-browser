@@ -69,7 +69,7 @@
 | 星标菜单 | `Views/BookmarkMenuWindow` + `MainWindow.Bookmarks.cs` 的 `OpenBookmarkMenu` | Ctrl+D 与点星标都弹菜单（新建=添加，已有=编辑/移动/移除）；内部页面星标置灰；关闭入口统一走 `CloseOnce()`（防 `Deactivated` 二次 `Close`，见 `flows.md` §3.8） |
 | 音频指示 / 静音 | `BrowserTab.IsPlayingAudio` / `IsMuted` / `ShowAudioIcon` / `ToggleMute` | 标签条上的扬声器按钮与右键菜单都走 `ToggleMuteCommand` |
 | 后台标签休眠 | `TabManager.SuspendIdleTabs`（每分钟检查）/ `BrowserTab.SuspendAsync` / `Resume` | 30 分钟阈值；播放音频的不挂起；激活时自动唤醒 |
-| 引擎退出后重建 | `BrowserTab.LoseEngine` → `EngineDetached`；`TabManager.ReloadTab` / `TryEnsureEngineAsync` | 状态保留、只重建 WebView2 |
+| 引擎退出后重建 | `BrowserTab.LoseEngine` → `EngineDetached`；`TabManager.ReloadTab` / `TryEnsureEngineAsync` | 状态保留、只重建 WebView2；F5 / Ctrl+R 走 `ReloadTab(..., stopWhenLoading: false)`，工具栏刷新按钮保留「加载中→停止」双态 |
 | 标签迁移到新窗口 | `TabManager.ReleaseTab` / `Adopt` + `BrowserWindowManager.MoveTabToNewWindow` | 事件处理器经 `tab.Owner` 路由，迁移后不会回到旧宿主 |
 | 打印 / 另存为 / 源代码 | `BrowserTab.Print` / `SavePageAsync`；`MainWindow.ViewSourceOfActivePage` | 运行时过旧时给出提示，不静默失败 |
 

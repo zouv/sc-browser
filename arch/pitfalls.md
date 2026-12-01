@@ -42,6 +42,14 @@
   时才创建并触发 `EngineAttached`（宿主据此挂树）。会话恢复只立即加载激活标签，其余激活时才加载。
   **`View` / `Core` 可能为 `null`**，导航与缩放会记成「待处理」；挂树必须在 `EnsureCoreWebView2Async` 之前，
   所以只能由 `EngineAttached` 触发。顺带好处：后台标签不再重复写历史。
+- **引擎刚建好、首个导航还没发出时不能 `Reload`**：此时 WebView2 里还没有文档，运行时返回
+  `ERROR_INVALID_STATE (0x8007139F)`，SDK 把它包装成误导性的「CoreWebView2 members cannot be
+  accessed after the WebView2 control is disposed.」（控件并没有释放）。惰性恢复的标签在
+  `InitializeCoreAsync` 里先赋 `_core`、`await EnableSecurityEventsAsync`（DevTools `Security.enable`），
+  最后才导航 `_pendingUrl`——这个窗口里按 F5 / Ctrl+R 就会命中。`BrowserTab.Reload` 以
+  `_pendingUrl != null` 判断并忽略（初始化收尾会正常导航），并按该 HRESULT 识别真正的引擎失效
+  （`LoseEngine` 后由下次刷新 / 激活重建）；**F5 / Ctrl+R 走 `TabManager.ReloadTab(..., stopWhenLoading: false)`**，
+  不要退回直接 `ActiveTab.Reload()`（那样引擎丢失时按刷新毫无反应，也拿不到重建路径）。
 - **`ClearValue(VisibilityProperty)` 会把 XAML 绑定一起清掉**：全屏收起错误条 / 书签栏时不能给它们赋本地值，
   否则绑定失效、退出全屏后一直可见。正确做法是 `MainWindow.ChromeVisible` 依赖属性 + `TextAndChromeVisibility` 多值绑定。
 - **先移除活跃项再发变更通知**：`DownloadManager.OnProgress` 完成时若先 `Changed` 再 `_active.TryRemove`，

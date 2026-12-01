@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -873,6 +874,10 @@ public sealed partial class BrowserTab : ObservableObject, IDisposable
             return;
         }
 
+        // 初始化收尾尚未兑现的旧地址作废：用户已经手动发起新导航，以本次为准，
+        // 否则 InitializeCoreAsync 收尾会用旧地址把它覆盖掉。
+        _pendingUrl = null;
+
         // 休眠中的标签要接收导航，先唤醒。
         Resume();
 
@@ -916,7 +921,29 @@ public sealed partial class BrowserTab : ObservableObject, IDisposable
 
     public void Reload()
     {
-        _core?.Reload();
+        if (_core is null)
+        {
+            return;
+        }
+
+        // 引擎刚建好、首个导航还没发出（刚激活的惰性恢复标签）：此时 WebView2 里还没有文档，
+        // Reload 会被运行时以 ERROR_INVALID_STATE 拒绝，SDK 又把它包装成误导性的
+        // 「控件已释放」异常。初始化收尾本就会导航到待加载地址，这次刷新忽略即可。
+        if (_pendingUrl is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            _core.Reload();
+        }
+        catch (InvalidOperationException ex) when (IsEngineUnavailable(ex))
+        {
+            // 控件已被运行时关闭（例如内核进程退出但事件未送达）：丢弃引擎，
+            // 下一次激活 / 刷新时重建，而不是把异常冒到 UI 线程弹全局错误框。
+            LoseEngine();
+        }
     }
 
     public void Stop() => _core?.Stop();
@@ -924,7 +951,7 @@ public sealed partial class BrowserTab : ObservableObject, IDisposable
     /// <summary>重新加载并绕过缓存（Ctrl+Shift+R）。</summary>
     public void ReloadIgnoringCache()
     {
-        if (_core is null)
+        if (_core is null || _pendingUrl is not null)
         {
             return;
         }
@@ -935,9 +962,18 @@ public sealed partial class BrowserTab : ObservableObject, IDisposable
         }
         catch (Exception)
         {
-            _core.Reload();
+            // DevTools 不可用（旧运行时）：退回普通重载（其中也会处理引擎失效）。
+            Reload();
         }
     }
+
+    /// <summary>
+    /// WebView2 在控件已关闭 / 内核退出时统一返回 <c>ERROR_INVALID_STATE</c>（0x8007139F），
+    /// SDK 再把它包装成「control is disposed」的 <see cref="InvalidOperationException"/>。
+    /// 只按这个 HRESULT 判定，避免把「必须在 UI 线程调用」等其它异常也当成引擎失效。
+    /// </summary>
+    private static bool IsEngineUnavailable(Exception ex) =>
+        ex.InnerException is COMException com && com.HResult == unchecked((int)0x8007139F);
 
     /// <summary>请求关闭当前页（走 <c>window.close()</c> 同路径，供内部页面调用）。</summary>
     public void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);

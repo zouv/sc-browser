@@ -65,7 +65,8 @@ public partial class MainWindow
                         FocusAddressBar();
                         return true;
                     case Key.R:
-                        _viewModel.ActiveTab?.Reload();
+                        // 键盘刷新总是重新加载（不因正在加载而变成停止）；引擎丢失时由 TabManager 重建。
+                        _tabs.ReloadTab(_viewModel.ActiveTab, stopWhenLoading: false);
                         return true;
                     case Key.D when !isEditingText:
                         // Chrome 的 Ctrl+D 不是直接收藏，而是弹出书签菜单（名称/文件夹/完成）。
@@ -178,7 +179,7 @@ public partial class MainWindow
                         StepFind(forward: true);
                         return true;
                     case Key.F5:
-                        _viewModel.ActiveTab?.Reload();
+                        _tabs.ReloadTab(_viewModel.ActiveTab, stopWhenLoading: false);
                         return true;
                     case Key.F12:
                         // AreBrowserAcceleratorKeysEnabled 已关，WebView2 不再自己处理 F12，

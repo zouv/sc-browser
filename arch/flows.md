@@ -111,6 +111,11 @@
   2. `TabCreated` 现在在引擎创建**之前**触发（tab 级事件订阅者不受影响）。
   3. 激活时初始化失败不抛到 UI 线程，而是把原因挂到该标签的错误条（`ShowEngineError`）。
   4. 惰性标签不会在启动时导航，因此不会重复写历史。
+  5. **引擎就绪 ≠ 可以刷新**：`_core` 在 `EnsureCoreWebView2Async` 返回后就赋值，但首个导航要等
+     `EnableSecurityEventsAsync`（DevTools `Security.enable`）之后的初始化收尾才发出。这个窗口里调
+     `Reload()` 会被运行时拒绝（`ERROR_INVALID_STATE`，SDK 误报成「控件已释放」）——
+     `BrowserTab.Reload` 在 `_pendingUrl != null` 时直接忽略；F5 / Ctrl+R 走
+     `TabManager.ReloadTab(tab, stopWhenLoading: false)`（详见 §7）。
 - **同一套机制支撑的三个能力**：
   - **引擎退出后重建**：内核进程没了 → `BrowserTab.LoseEngine`（保留状态、丢弃控件）→ 用户点「重新加载」
     或再次激活 → `TryEnsureEngineAsync` 重新创建并回到原地址。
