@@ -12,6 +12,10 @@
 
 </div>
 
+<p align="center">
+  <a href="README.md">简体中文</a> · <b>English</b>
+</p>
+
 ScBrowser is a general-purpose browser shell written from scratch: the **chrome is native WPF**
 (instead of hosting another WebView for the UI), while web content and internal pages are rendered by
 **WebView2** — one WebView2 instance per tab. It loads **Chrome extensions** (including automatic
