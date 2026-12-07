@@ -27,10 +27,10 @@
 | 「关于 ScBrowser」 | `Menu_About`（`MainWindow.xaml.cs`）→ 打开/复用设置页并导航到 `browser://settings#about`（锚点经 `ToNavigableUri` 保留） | 关于内容在设置页「关于 ScBrowser」卡片（`Assets/ui/settings/*`），不再弹窗 |
 | 多窗口入口 | `OpenNewWindow` / `OpenNewIncognitoWindow` → `BrowserWindowManager.CreateWindow` | 见 §3.5 |
 | 主菜单 | `MenuButton_Click` + XAML 里 `MenuButton.ContextMenu`（分组见注释）+ `Menu_*` 处理器 | 样式：`BrowserMenuStyle` / `BrowserMenuItemStyle` |
-| 自绘窗口边框（无系统标题栏） | XAML 的 `WindowChrome.WindowChrome`（`CaptionHeight=38`）+ `NativeMethods.ClampMaximizedToWorkArea` | 见 §7 的两个坑 |
+| 自绘窗口边框（无系统标题栏） | XAML 的 `WindowChrome.WindowChrome`（`CaptionHeight=38`）+ `NativeMethods.ClampMaximizedToWorkArea` + `NativeMethods.EnableCaptionDoubleClick`（`OnSourceInitialized` 安装） | 见 §7 的三个坑 |
 | 地址栏回车/失焦行为 | `AddressBar_KeyDown` / `AddressBar_LostKeyboardFocus` | 失焦会恢复显示当前页地址 |
 | 「编辑态」判定 | `AddressBar_PreviewKeyDown` + `IsTextProducingKey` | **不能**用「获得焦点」判定，见 §7 |
-| 键盘快捷键 | `MainWindow.TryHandleShortcut` | 单一 switch，按修饰键分组；含 Ctrl+Shift+B（书签栏）/ O（书签管理器）/ Delete（清除浏览数据）、F12（DevTools，显式调 `BrowserTab.OpenDevTools`） |
+| 键盘快捷键 | `MainWindow.TryHandleShortcut` | 单一 switch，按修饰键分组；含 Ctrl+Shift+B（书签栏）/ O（书签管理器）/ Delete（清除浏览数据）、F12（DevTools，显式调 `BrowserTab.OpenDevTools`）；Ctrl+F5 / Shift+F5 与 Ctrl+Shift+R 同为忽略缓存刷新 |
 | 全屏（F11 / 网页视频） | `ToggleFullScreen` / `SetUserFullScreen` / `OnTabFullScreenChanged` / `UpdateFullScreenState` / `EnterFullScreen` / `ExitFullScreen` / `SetChromeVisible` + `NativeMethods.FillMonitor` | 两个来源（用户 F11 / 网页 requestFullscreen）合流到 `_fullScreenApplied` |
 | 链接悬停地址气泡 | `MainWindow.Status.cs` 的 `OnActiveStatusTabChanged` / `UpdateLinkStatus` / `PositionLinkStatusWindow` / `HideLinkStatus`；`Views/LinkStatusWindow.xaml(.cs)` + `NativeMethods.MakeClickThrough`；`BrowserTab.WireEvents` 的 `StatusBarTextChanged` | WebView2 自带状态栏关闭（`IsStatusBarEnabled=false`）；气泡是**独立顶层窗口**（airspace），悬停时不再压掉页面高度，见 §7 |
 | 标签条宽度 / 溢出 | `TabStripMetrics.ResolveTabWidth` + `MainWindow.UpdateTabItemWidth`（`TabScroller.SizeChanged` / `NewTabButton.SizeChanged` / `Tabs.CollectionChanged`）+ `MainWindow.TabItemWidth` DP；`MainWindow.xaml` 里按钮宽度绑定该 DP | 标签**等宽**、放不下时压缩而不是横向滚动；可用宽度必须扣除滚动内容末尾「+」新建按钮的宽度，`BrowserTabButtonStyle.MinWidth` 必须为 0 |

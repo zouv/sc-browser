@@ -141,6 +141,43 @@ internal static class NativeMethods
         source.AddHook(MaximizeClampHook);
     }
 
+    // ---- 标题栏双击最大化 / 还原 ----
+
+    private const int WmNcLButtonDblClk = 0x00A3;
+    private const int HtCaption = 2;
+
+    /// <summary>
+    /// 让自绘标题栏（WindowChrome 的 <c>CaptionHeight</c> 区域）支持双击最大化 / 还原。
+    /// <para>
+    /// 为什么系统没有替我们做：命中测试确实返回 <c>HTCAPTION</c>，但自绘外壳（<c>WindowStyle=None</c>）
+    /// 下 DefWindowProc 不会响应双击标题栏的默认行为（实测真实双击无反应，手工 PostMessage
+    /// 才会触发）。这里自己接管 <c>WM_NCLBUTTONDBLCLK</c>：命中 <c>HTCAPTION</c> 就切换窗口状态，
+    /// 并标记为已处理，避免同一条消息再走到 DefWindowProc 造成二次切换。
+    /// </para>
+    /// <para>标签按钮等被标了 <c>IsHitTestVisibleInChrome</c> 的控件属于客户端命中
+    /// （<c>HTCLIENT</c>），不会进入这里，双击标签仍由 WPF 控件自己处理。</para>
+    /// </summary>
+    public static void EnableCaptionDoubleClick(Window window, Action onDoubleClick)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero || HwndSource.FromHwnd(handle) is not { } source)
+        {
+            return;
+        }
+
+        source.AddHook((IntPtr _, int msg, IntPtr wParam, IntPtr _, ref bool handled) =>
+        {
+            if (msg != WmNcLButtonDblClk || ((int)(long)wParam & 0xFFFF) != HtCaption)
+            {
+                return IntPtr.Zero;
+            }
+
+            handled = true;
+            onDoubleClick();
+            return IntPtr.Zero;
+        });
+    }
+
     private static IntPtr MaximizeClampHook(
         IntPtr hwnd,
         int msg,

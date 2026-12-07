@@ -69,11 +69,15 @@
 - **无痕不能用「新环境」实现**：必须同一个 `CoreWebView2Environment` + InPrivate 的
   `CoreWebView2ControllerOptions`（见 §3.5）。
 - **主题令牌键必须成对存在**：`Theme.Light.xaml` 与 `Theme.Dark.xaml` 键名不一致时，换肤会缺键。
-- **自绘窗口外壳的两个坑**（`WindowStyle=None` + `WindowChrome`）：
+- **自绘窗口外壳的三个坑**（`WindowStyle=None` + `WindowChrome`）：
   1. **最大化会被撑出屏幕**：系统按「带边框窗口」算最大化尺寸，溢出屏幕若干像素、边缘内容被裁掉。
      在 `WM_GETMINMAXINFO` 里钉到显示器工作区（`NativeMethods.ClampMaximizedToWorkArea`），别用补 Margin 的写法。
   2. **标题栏区域内点击会变成拖窗口**：`CaptionHeight` 覆盖的标签条里，按钮/标签必须标
      `IsHitTestVisibleInChrome="True"`（见 `Controls.xaml`）。可用 `WM_NCHITTEST` 的返回值验证。
+  3. **双击标题栏不会最大化 / 还原**：命中测试虽然返回 `HTCAPTION`，但 `WindowStyle=None` 下
+     DefWindowProc 不执行标题栏双击的默认行为（实测真实双击无反应）。由
+     `NativeMethods.EnableCaptionDoubleClick` 接管 `WM_NCLBUTTONDBLCLK` 并标记已处理，
+     `MainWindow.OnSourceInitialized` 里安装；**不要**删掉这层接管去「相信系统」。
 - **绑定的路径取不到值时，目标属性会退回类型默认值**：`Visibility` 的默认值是 **Visible**，所以
   `ActiveTab` 为 `null` 的瞬间（新窗口首个标签还没建好）红条会闪一下。凡是绑定控制显隐的地方，
   都要显式写 `FallbackValue=Collapsed`（必要时加 `TargetNullValue`）。

@@ -190,6 +190,8 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         NativeMethods.ClampMaximizedToWorkArea(this);
+        // 自绘外壳下系统不执行标题栏双击的默认行为，自行接管 WM_NCLBUTTONDBLCLK。
+        NativeMethods.EnableCaptionDoubleClick(this, ToggleMaximizeRestore);
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -334,14 +336,18 @@ public partial class MainWindow : Window
     // 窗口按钮
     //
     // 这三个按钮挂在外壳里（标签条右端），取代被去掉的系统标题栏。
-    // 拖拽移动、双击最大化、右键系统菜单、边缘缩放松手交给 WindowChrome 的
-    // 标题栏命中测试（见 MainWindow.xaml 的 CaptionHeight），这里只负责点击。
+    // 拖拽移动、右键系统菜单、边缘缩放松手交给 WindowChrome 的
+    // 标题栏命中测试（见 MainWindow.xaml 的 CaptionHeight）；双击最大化则由
+    // NativeMethods.EnableCaptionDoubleClick 接管 WM_NCLBUTTONDBLCLK。
     // --------------------------------------------------------------------- //
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) =>
         WindowState = WindowState.Minimized;
 
     private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e) =>
+        ToggleMaximizeRestore();
+
+    private void ToggleMaximizeRestore() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();

@@ -11,6 +11,18 @@
 
 ---
 
+## [0.7.4] - 2026-12-07
+
+### 修复
+
+- **标题栏（标签条空白处）双击无法最大化 / 还原**：自绘外壳（`WindowStyle=None` + `WindowChrome`）下，
+  系统不会响应标题栏双击的默认行为。现在宿主自行接管 `WM_NCLBUTTONDBLCLK`
+  （`NativeMethods.EnableCaptionDoubleClick`），双击标签条空白处可在最大化与还原之间切换。
+- **Ctrl+F5 / Shift+F5 没有强制刷新**：补齐 Chrome 语义的「忽略缓存重新加载」快捷键
+  （此前只有 Ctrl+Shift+R）。
+
+---
+
 ## [0.7.3] - 2026-12-01
 
 ### 修复

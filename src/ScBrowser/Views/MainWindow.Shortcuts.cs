@@ -68,6 +68,10 @@ public partial class MainWindow
                         // 键盘刷新总是重新加载（不因正在加载而变成停止）；引擎丢失时由 TabManager 重建。
                         _tabs.ReloadTab(_viewModel.ActiveTab, stopWhenLoading: false);
                         return true;
+                    case Key.F5:
+                        // Chrome 语义：Ctrl+F5 与 Shift+F5 都是「忽略缓存重新加载」。
+                        _viewModel.ActiveTab?.ReloadIgnoringCache();
+                        return true;
                     case Key.D when !isEditingText:
                         // Chrome 的 Ctrl+D 不是直接收藏，而是弹出书签菜单（名称/文件夹/完成）。
                         OpenBookmarkMenu();
@@ -148,6 +152,10 @@ public partial class MainWindow
             case ModifierKeys.Shift:
                 switch (key)
                 {
+                    case Key.F5:
+                        // 与 Ctrl+F5 同义（Chrome 的硬刷新）。
+                        _viewModel.ActiveTab?.ReloadIgnoringCache();
+                        return true;
                     case Key.F3 when IsFindBarOpen:
                         // Shift+F3 = 上一个匹配（查找条打开时才有意义）。
                         StepFind(forward: false);
