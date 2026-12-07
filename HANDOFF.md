@@ -18,15 +18,17 @@
 ## 状态快照
 
 - **最近更新**：2026-12-07
-- **整体状态**：✅ 无进行中的开发任务（v0.7.3 已发布；标题栏双击 / Ctrl+F5 修复已完成，待随下个版本发布）
+- **整体状态**：✅ 无进行中的开发任务（**v0.7.4 已发布**）
 - **当前分支（必填）**：`main`
 - **最后验证状态**：
-  · 2026-12-07：修复两处交互缺陷——① 标签条空白处（自绘标题栏）双击无法最大化 / 还原：
-    `WindowStyle=None + WindowChrome` 下 DefWindowProc 不执行标题栏双击默认行为，改由
-    `NativeMethods.EnableCaptionDoubleClick` 接管 `WM_NCLBUTTONDBLCLK`（`OnSourceInitialized` 安装）；
-    ② Ctrl+F5 / Shift+F5 未触发忽略缓存刷新，`MainWindow.TryHandleShortcut` 补齐。
-    验证：`sh manager.sh verify` ✅（0 警告 + 207/207 单测 + 文档体检 0 警告）；隔离实例实跑：
-    真实鼠标双击标签条空白处 `IsZoomed` False→True，最大化后再双击→False。
+  · 2026-12-07：**v0.7.4 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.4，
+    上传 `ScBrowser_0.7.4_x64-setup.exe`（49,162,056 B）与 `ScBrowser_0.7.4_x64-unpack.zip`（66,011,995 B））；
+    发布闸门 `sh manager.sh verify` ✅（0 警告 + **207/207** 单测 + 文档体检 0 警告）；`sh manager.sh package` ✅；
+    隐私自查通过（release exe `CompanyName=ScBrowser`、setup `CompanyName=zouv`；Debug zip 未上传）。
+    本版修复：① 自绘标题栏（标签条空白处）双击无法最大化 / 还原，改由
+    `NativeMethods.EnableCaptionDoubleClick` 接管 `WM_NCLBUTTONDBLCLK`；② Ctrl+F5 / Shift+F5 未触发
+    忽略缓存刷新。实跑：隔离实例真实鼠标双击标签条空白处 `IsZoomed` False→True；最大化后直接投递
+    同一条 `WM_NCLBUTTONDBLCLK` → False（还原）。
   · 2026-12-01：**v0.7.3 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.3，
     上传 `ScBrowser_0.7.3_x64-setup.exe`（49,161,871 B）与 `ScBrowser_0.7.3_x64-unpack.zip`（66,012,112 B））；
     发布闸门 `sh manager.sh verify` ✅（构建 0 警告 + **207/207** 单测 + 文档体检 0 警告）；`sh manager.sh package` ✅；
