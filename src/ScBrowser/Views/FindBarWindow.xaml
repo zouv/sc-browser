@@ -7,13 +7,18 @@
         ShowActivated="True"
         Width="418"
         Height="46"
-        Background="{DynamicResource ToolbarBackgroundBrush}"
+        AllowsTransparency="True"
+        Background="Transparent"
         Foreground="{DynamicResource TextPrimaryBrush}">
 
     <!-- 页内查找条：独立顶层窗口（不是 Popup）——Popup 拿不到键盘焦点，打字会落到网页上；
-         普通 Window 才可靠地接收输入。无 AllowsTransparency 也是为了保住焦点。 -->
-    <Border BorderBrush="{DynamicResource SeparatorBrush}"
+         普通 Window 才可靠地接收输入。圆角靠 AllowsTransparency + 透明窗口底 + Border 圆角
+         实现（WPF 普通窗口只能是矩形），窗口本身仍是可激活的顶层窗口，焦点由
+         MainWindow.ShowFindWindow 的 BringToForeground 保证。 -->
+    <Border Background="{DynamicResource ToolbarBackgroundBrush}"
+            BorderBrush="{DynamicResource SeparatorBrush}"
             BorderThickness="1"
+            CornerRadius="8"
             Padding="10,6"
             MinWidth="380">
         <Grid>

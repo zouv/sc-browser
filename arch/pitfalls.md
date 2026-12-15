@@ -108,7 +108,11 @@
      （用户报告的飘闪根因；`TabStripLayoutTests` 机械验证了这两个前提）。
      偏移公式 = 指针X − 抓取偏移 − 被拖标签**落地后所在槽位**的左边缘；槽位几何必须取
      panel 子元素（容器）的偏移——元素是 DataTemplate 里的 Button，它相对 ContentPresenter
-     的偏移恒约 0，取它算会飞。
+     的偏移恒约 0，取它算会飞。同理，**拖拽主体（`_dragElement`）必须是面板子元素容器**
+     （`FindTabContainer` 返回的 ContentPresenter），不能是模板里的 Button：否则
+     `ApplyCompensations(..., excluded: _dragElement)` 的排除对不上，被拖容器仍会被施加
+     「拉回旧槽位」的补偿并衰减回来（标签反复被拽回去、看起来拖不动），`Panel.SetZIndex`
+     也只作用在 Button 内部，无法把被拖标签抬到相邻标签之上。
   6. **其他标签的让位是补偿衰减动画**（`TabStripSlideAnimator`，对齐 Chrome 的 BoundsAnimator）：
      布局槽位即时变化，每个容器挂 `TranslateTransform` 补偿 =「旧补偿 + 旧位置 − 新位置」
      （`TabReorder.SlideCompensation`），按 τ≈66ms 指数衰减到 0 后摘变换；

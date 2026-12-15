@@ -325,6 +325,17 @@ public partial class MainWindow
         _findWindow.Top = (target.Y + 10) / dpi.DpiScaleY;
     }
 
+    /// <summary>
+    /// 主窗口移动 / 缩放时让查找面板跟着内容区走——它是独立顶层窗口，不会随 Owner 布局移动。
+    /// </summary>
+    private void RepositionFindWindow()
+    {
+        if (_findWindow is { IsVisible: true })
+        {
+            PositionFindWindow();
+        }
+    }
+
     private void EnsureFindWindow()
     {
         if (_findWindow is not null)

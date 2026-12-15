@@ -264,8 +264,10 @@ public partial class MainWindow
         // 移动窗口仍可按住标签条空白处（WindowChrome 的标题栏区域）——那里不是标签按钮。
 
         // 先只记录，不捕获鼠标——否则普通点击也会走拖拽路径、标签激活不了。
+        // 拖拽主体取面板的直接子元素（ContentPresenter 容器），不是 DataTemplate 里的
+        // Button：渲染变换要挂在容器上才与槽位同层级，Animator 排除、ZIndex 抬升也才对得上。
         _dragTab = tab;
-        _dragElement = element;
+        _dragElement = FindTabContainer(panel, tab) ?? element;
         _dragStartPoint = e.GetPosition(panel);
         _dragPhase = DragPhase.InStrip;
         _handOffPending = false;
@@ -581,7 +583,7 @@ public partial class MainWindow
         var element = FindTabElement(tab);
         if (element is null)
         {
-            Serilog.Log.Warning("拖拽接管失败：找不到标签 {TabId} 的按钮", tab.Id);
+            Serilog.Log.Warning("拖拽接管失败：找不到标签 {TabId} 的容器", tab.Id);
             return false;
         }
 
@@ -598,16 +600,22 @@ public partial class MainWindow
     private FrameworkElement? FindTabElement(BrowserTab tab)
     {
         var panel = ResolveTabStripPanel();
-        if (panel is null)
-        {
-            return null;
-        }
+        return panel is null ? null : FindTabContainer(panel, tab);
+    }
 
+    /// <summary>
+    /// 找标签在面板里的直接子元素（ContentPresenter 容器）。拖拽的变换与捕获必须作用在它身上：
+    /// <see cref="TabStripSlideAnimator.ApplyCompensations"/> 排除的、<c>Panel.SetZIndex</c> 排序的
+    /// 都是面板子元素；若拿模板内部的 Button 当拖拽主体，换位时容器仍会被 Animator 补偿回旧位置
+    /// （标签被拽回去再滑过来，看起来就是「拖不动」），抬升的 ZIndex 也只在 Button 内部生效。
+    /// </summary>
+    private static FrameworkElement? FindTabContainer(Panel panel, BrowserTab tab)
+    {
         foreach (var child in panel.Children.OfType<FrameworkElement>())
         {
             if (ReferenceEquals(child.DataContext, tab))
             {
-                return FindDescendant<Button>(child) ?? child;
+                return child;
             }
         }
 

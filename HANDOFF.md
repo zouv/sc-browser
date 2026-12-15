@@ -17,10 +17,18 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-07
-- **整体状态**：✅ 无进行中的开发任务（**v0.7.4 已发布**）
+- **最近更新**：2026-12-15
+- **整体状态**：✅ 无进行中的开发任务（**v0.7.4 已发布**；另含未发布的标签拖拽修复）
 - **当前分支（必填）**：`main`
 - **最后验证状态**：
+  · 2026-12-15：**修复标签拖拽「拖不动」**（被拖主体从模板内 Button 改为面板子元素容器
+    `FindTabContainer`，使 `TabStripSlideAnimator` 正确排除被拖容器、ZIndex 生效）；
+    隔离实例实跑验证：换位后截图被拖标签恒贴指针（修复前会被补偿回旧槽位），重排与拖出分窗正常。
+    **修复移动/缩放主窗口时 Ctrl+F 查找面板不跟随**：`OnWindowGeometryChanged` 调
+    `RepositionFindWindow` 按内容区重算位置；隔离实例实跑拖动主窗口 (+200,+120)，查找窗口同步位移
+    (+200,+120)。查找面板改为圆角（AllowsTransparency + Border CornerRadius=8），实跑 Ctrl+F
+    后焦点在输入框、键入 abc 正常、截图确认圆角。
+    `sh manager.sh verify` ✅（0 警告 + 207/207 单测 + 文档体检 0 警告）。
   · 2026-12-07：**v0.7.4 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.4，
     上传 `ScBrowser_0.7.4_x64-setup.exe`（49,162,056 B）与 `ScBrowser_0.7.4_x64-unpack.zip`（66,011,995 B））；
     发布闸门 `sh manager.sh verify` ✅（0 警告 + **207/207** 单测 + 文档体检 0 警告）；`sh manager.sh package` ✅；

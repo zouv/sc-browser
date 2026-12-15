@@ -963,10 +963,11 @@ public partial class MainWindow : Window
 
     private void MoveSuggestionSelection(int delta) => _viewModel.MoveSuggestionSelection(delta);
 
-    /// <summary>窗口移动/缩放后下拉会跟地址栏错位；直接收起来最省事也最不易出错。</summary>
+    /// <summary>窗口移动/缩放后：地址栏下拉会错位，直接收起；查找面板 / 链接提示气泡跟着内容区走。</summary>
     private void OnWindowGeometryChanged(object? sender, EventArgs e)
     {
         HideSuggestionPopup();
+        RepositionFindWindow();
         RepositionLinkStatus();
     }
 
