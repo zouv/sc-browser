@@ -56,6 +56,16 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         RestoreWindowPlacement();
 
+        // 拆分视图：点击另一侧页面时切换激活标签；拖动分隔条时把比例写回模型。
+        ContentHost.TabActivationRequested += (_, tab) =>
+        {
+            if (!ReferenceEquals(tab, _tabs.ActiveTab))
+            {
+                _tabs.Activate(tab);
+            }
+        };
+        ContentHost.SplitRatioChanged += (_, ratio) => _tabs.SetSplitRatio(_tabs.ActiveTab, ratio);
+
         // 标签等宽并在放不下时压缩（不横向滚动）：可用宽度随窗口大小变、标签数随增删变。
         TabScroller.SizeChanged += (_, _) => UpdateTabItemWidth();
         NewTabButton.SizeChanged += (_, _) => UpdateTabItemWidth();
@@ -103,6 +113,17 @@ public partial class MainWindow : Window
         // 保证离开按钮后的移动、以及窗口外的松开都能收到。
         AddHandler(Mouse.MouseMoveEvent, new MouseEventHandler(OnWindowMouseMove), handledEventsToo: true);
         AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler(OnWindowMouseUp), handledEventsToo: true);
+
+        // 拖拽中的标签被关掉（页面 window.close / Ctrl+W）会让承载捕获的容器从树里移除，
+        // WPF 可能不再把 MouseUp 路由回窗口——不主动收尾就会留下永久占用的鼠标捕获。
+        _tabs.Tabs.CollectionChanged += (_, _) =>
+        {
+            if (_isDragging && _dragTab is { } dragged && !_tabs.Tabs.Contains(dragged))
+            {
+                Serilog.Log.Debug("拖拽中的标签已从集合移除，结束拖拽（窗口 #{Window}）", GetHashCode());
+                EndDrag();
+            }
+        };
 
         // 拖到标签条两端时标签条自动滚动（判据：被拖标签视觉边缘越过视口）。
         _dragScrollTimer.Tick += OnDragScrollTick;
@@ -230,7 +251,7 @@ public partial class MainWindow : Window
         // 空列表 = 拖出成新窗口：不建初始标签，等被拖来的标签挂进来。
         if (_options.Urls is not { Count: 0 })
         {
-            await _viewModel.StartAsync(urls, activeIndex, snapshot?.Groups);
+            await _viewModel.StartAsync(urls, activeIndex, snapshot?.Groups, snapshot?.Splits);
         }
 
         // 首个标签就绪后才有 profile，才能列扩展。
@@ -312,6 +333,10 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        // 窗口关闭时必须释放拖拽捕获并清掉状态：捕获若留在已销毁的元素上，
+        // 同一 UI 线程里的其它窗口都会收不到鼠标事件。
+        EndDrag();
+
         // 窗口关了，让位动画的定时器必须停掉，别留着对死元素的引用。
         _slide.Reset();
         _dragScrollTimer.Stop();
@@ -616,17 +641,55 @@ public partial class MainWindow : Window
         _dragElement!.RenderTransform = _dragTransform;
         Panel.SetZIndex(_dragElement, DraggingZIndex);
         _dragElement.Opacity = 0.9;
-        _dragElement.CaptureMouse();
+
+        // 拖拽期间不需要全局滚轮钩子；先摘掉，避免它参与拖拽输入链。
+        UninstallTabWheelHook();
+
+        if (!_dragElement.CaptureMouse())
+        {
+            // 可能被残留捕获占着（例如某个已关闭/失焦窗口留下的）：清一次再试。
+            Serilog.Log.Debug("拖拽开始：CaptureMouse 被拒绝，清理残留捕获后重试（窗口 #{Window}）", GetHashCode());
+            Mouse.Capture(null);
+            if (!_dragElement.CaptureMouse())
+            {
+                Serilog.Log.Warning(
+                    "拖拽开始：鼠标捕获失败（窗口 #{Window} 标签 {TabId}）",
+                    GetHashCode(), _dragTab?.Id);
+            }
+        }
+
+        _dragElement.LostMouseCapture += OnDragElementLostMouseCapture;
         _lastReorderX = null;
         _dragScrollTimer.Start();
     }
 
+    /// <summary>捕获被抢走 / 元素被移出可视树时收尾，避免 _isDragging 与旧捕获残留。</summary>
+    private void OnDragElementLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_isDragging && !_endingDrag)
+        {
+            // LostMouseCapture 是冒泡事件：只有被拖容器自身丢了捕获才算（子按钮的捕获变化不算）。
+            if (!ReferenceEquals(e.OriginalSource, _dragElement))
+            {
+                return;
+            }
+
+            Serilog.Log.Debug(
+                "拖拽中丢失鼠标捕获，结束拖拽（窗口 #{Window}，当前捕获 {Captured}）",
+                GetHashCode(),
+                Mouse.Captured?.GetType().Name);
+            EndDrag();
+        }
+    }
+
     private void EndDrag()
     {
+        _endingDrag = true;
         _dragScrollTimer.Stop();
-        _dragElement?.ReleaseMouseCapture();
         if (_dragElement is not null)
         {
+            _dragElement.LostMouseCapture -= OnDragElementLostMouseCapture;
+            _dragElement.ReleaseMouseCapture();
             _dragElement.RenderTransform = null;
             _dragElement.Opacity = 1;
             Panel.SetZIndex(_dragElement, 0);
@@ -637,6 +700,7 @@ public partial class MainWindow : Window
         _dragTransform = null;
         _isDragging = false;
         _dragPhase = DragPhase.InStrip;
+        _endingDrag = false;
     }
 
     /// <summary>
@@ -673,9 +737,14 @@ public partial class MainWindow : Window
             _slide.ApplyCompensations(_tabStripPanel, _dragElement);
             _lastReorderX = mouseInStrip.X;
 
-            // 模型已换位、几何已落地：重读槽位，被拖标签所在槽位 = 新下标。
-            from = target;
+            // 模型已换位、几何已落地：重读槽位与下标——拆分视图里 Move 会带着配对标签一起挪，
+            // 被拖标签最终所在下标不一定等于 target。
+            from = _tabs.Tabs.IndexOf(_dragTab);
             slots = EnumerateTabSlots();
+            if (from < 0 || slots.Count <= from)
+            {
+                return;
+            }
         }
 
         _dragTransform.X = mouseInStrip.X - _dragGrabOffset - slots[from].Left;
@@ -705,7 +774,14 @@ public partial class MainWindow : Window
     /// </summary>
     private Panel? ResolveTabStripPanel()
     {
-        _tabStripPanel ??= FindDescendant<Panel>(TabItems);
+        // 模板被重新应用（换肤 / 主题字典刷新 / 元素重建）后缓存的面板会脱离可视化树；
+        // 继续拿旧面板算坐标会让拖拽彻底失效，所以每次校验它仍是 TabItems 的后代。
+        if (_tabStripPanel is not null && TabItems.IsAncestorOf(_tabStripPanel))
+        {
+            return _tabStripPanel;
+        }
+
+        _tabStripPanel = FindDescendant<Panel>(TabItems);
         return _tabStripPanel;
     }
 
@@ -744,11 +820,123 @@ public partial class MainWindow : Window
     private void TabMenu_Duplicate(object sender, RoutedEventArgs e) =>
         _viewModel.DuplicateTabCommand.Execute(TabOf(sender));
 
+    /// <summary>右键菜单：在拆分视图中显示标签页（当前标签自己 → 新建一个标签并配对）。</summary>
+    private async void TabMenu_SplitWith(object sender, RoutedEventArgs e)
+    {
+        if (TabOf(sender) is not { } tab)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(tab, _tabs.ActiveTab))
+        {
+            try
+            {
+                var newTab = await _tabs.CreateAsync(
+                    _viewModel.HomePageUrl,
+                    activate: false,
+                    insertAt: _tabs.Tabs.IndexOf(tab) + 1);
+                if (_tabs.Split(tab, newTab))
+                {
+                    _tabs.Activate(newTab);
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "创建拆分视图标签页失败");
+            }
+
+            return;
+        }
+
+        if (_tabs.ActiveTab is { } active)
+        {
+            _tabs.Split(active, tab);
+        }
+    }
+
+    /// <summary>给拆分视图的子菜单项加同款图标与样式。</summary>
+    private void AddSplitMenuItem(MenuItem parent, string header, Action onClick, bool rotatedIcon = false)
+    {
+        var icon = new ContentControl
+        {
+            Style = FindResource("SplitViewIconStyle") as Style,
+            LayoutTransform = rotatedIcon ? new RotateTransform(90) : null,
+        };
+        var item = new MenuItem { Header = header, Style = MenuItemStyle, Icon = icon };
+        item.Click += (_, _) => onClick();
+        parent.Items.Add(item);
+    }
+
+    /// <summary>右键菜单：在拆分视图里显示标签页。</summary>
     private void TabMenu_Opening(object sender, ContextMenuEventArgs e)
     {
         if ((sender as FrameworkElement)?.ContextMenu is not { } menu || TabOf(sender) is not { } tab)
         {
             return;
+        }
+
+        var active = _tabs.ActiveTab;
+        var contextState = _tabs.SplitStateOf(tab);
+        var activeState = _tabs.SplitStateOf(active);
+
+        var splitWith = menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "split-with"));
+        if (splitWith is not null)
+        {
+            splitWith.Visibility = contextState is null && activeState is null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var moveInto = menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "move-into-split"));
+        if (moveInto is not null)
+        {
+            moveInto.Items.Clear();
+            var members = active is null ? [] : _tabs.SplitMembers(active);
+            var show = contextState is null
+                       && activeState is not null
+                       && !ReferenceEquals(tab, active)
+                       && members.Count == 2;
+            moveInto.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show && activeState is not null)
+            {
+                var sideBySide = activeState.Layout == SplitViewLayout.SideBySide;
+                AddSplitMenuItem(
+                    moveInto,
+                    sideBySide ? "与左侧视图交换" : "与上方视图交换",
+                    () => _tabs.SwapIntoSplit(tab, members[0]));
+                AddSplitMenuItem(
+                    moveInto,
+                    sideBySide ? "与右侧视图交换" : "与下方视图交换",
+                    () => _tabs.SwapIntoSplit(tab, members[1]));
+            }
+        }
+
+        var arrange = menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "arrange-split"));
+        if (arrange is not null)
+        {
+            arrange.Items.Clear();
+            var members = contextState is null ? [] : _tabs.SplitMembers(tab);
+            var show = contextState is not null && members.Count == 2;
+            arrange.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show && contextState is not null)
+            {
+                var sideBySide = contextState.Layout == SplitViewLayout.SideBySide;
+                AddSplitMenuItem(arrange, "分离视图", () => _tabs.Unsplit(tab));
+                arrange.Items.Add(new Separator());
+                AddSplitMenuItem(
+                    arrange,
+                    sideBySide ? "关闭左侧视图" : "关闭上方视图",
+                    () => _viewModel.CloseTabCommand.Execute(members[0]));
+                AddSplitMenuItem(
+                    arrange,
+                    sideBySide ? "关闭右侧视图" : "关闭下方视图",
+                    () => _viewModel.CloseTabCommand.Execute(members[1]));
+                arrange.Items.Add(new Separator());
+                AddSplitMenuItem(
+                    arrange,
+                    sideBySide ? "上下堆叠显示" : "并排显示",
+                    () => _tabs.ToggleSplitLayout(tab),
+                    rotatedIcon: sideBySide);
+            }
         }
 
         var addTo = menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "add-to-group"));

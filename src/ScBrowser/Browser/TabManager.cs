@@ -89,6 +89,9 @@ public sealed class TabManager
 
     private readonly DispatcherTimer _suspendTimer;
 
+    /// <summary>本窗口里的拆分视图状态，按 <see cref="BrowserTab.SplitId"/> 索引。</summary>
+    private readonly Dictionary<string, SplitViewState> _splits = [];
+
     /// <summary>
     /// 当前浏览器 Profile。扩展管理、清缓存等按 profile 维度的能力都需要它，
     /// 而 profile 只能从已初始化的 CoreWebView2 实例上取。
@@ -149,6 +152,9 @@ public sealed class TabManager
             // 「在右侧新增标签页」：先追加再挪位，避免为插入单独写一套初始化流程。
             Tabs.Move(Tabs.Count - 1, index);
         }
+
+        // 新标签插进拆分对中间会让拆分不再相邻：按 Chromium 语义自动解散该拆分。
+        NormalizeSplits();
 
         WireTabEvents(tab);
 
@@ -314,13 +320,23 @@ public sealed class TabManager
 
         ActiveTab = tab;
         tab.IsActive = true;
-        Host?.SetActiveTab(tab);
+        RefreshView();
 
         // 休眠中的标签唤醒；惰性标签此时才创建引擎；引擎丢失的标签重建。
         tab.Resume();
         if (!tab.IsInitialized)
         {
             _ = TryEnsureEngineAsync(tab);
+        }
+
+        // 拆分视图的另一侧也要显示：同样唤醒并按需创建引擎。
+        if (SplitPartner(tab) is { } partner)
+        {
+            partner.Resume();
+            if (!partner.IsInitialized)
+            {
+                _ = TryEnsureEngineAsync(partner);
+            }
         }
 
         ActiveTabChanged?.Invoke(this, tab);
@@ -337,6 +353,12 @@ public sealed class TabManager
         // 记进「最近关闭」，供 Ctrl+Shift+T 还原；必须在 Dispose 之前取状态。
         ClosedTabs.Push(tab.DisplayUrl, tab.Title);
 
+        // 关闭拆分视图的一侧等于退出拆分：另一侧保留为普通标签页（Chromium 语义）。
+        if (!string.IsNullOrEmpty(tab.SplitId))
+        {
+            RemoveSplit(tab.SplitId, refresh: false);
+        }
+
         var index = Tabs.IndexOf(tab);
         var wasActive = ReferenceEquals(tab, ActiveTab);
         var wasLast = Tabs.Count == 1;
@@ -351,6 +373,7 @@ public sealed class TabManager
         if (wasLast)
         {
             ActiveTab = null;
+            RefreshView();
             ActiveTabChanged?.Invoke(this, null);
             LastTabClosed?.Invoke(this, EventArgs.Empty);
             return;
@@ -362,6 +385,11 @@ public sealed class TabManager
             var next = Tabs[Math.Min(index, Tabs.Count - 1)];
             ActiveTab = null;                       // 强制 Activate 走完整切换流程
             Activate(next);
+        }
+        else
+        {
+            // 关掉的是拆分视图里非激活的一侧：激活页不变，但布局要退回单页。
+            RefreshView();
         }
     }
 
@@ -458,7 +486,7 @@ public sealed class TabManager
         tab.GroupColor = null;
     }
 
-    /// <summary>把标签移动到新位置（拖拽重排）。</summary>
+    /// <summary>把标签移动到新位置（拖拽重排）。拆分视图的两个标签作为一个整体移动。</summary>
     public void Move(BrowserTab tab, int newIndex)
     {
         var oldIndex = Tabs.IndexOf(tab);
@@ -467,7 +495,102 @@ public sealed class TabManager
             return;
         }
 
-        Tabs.Move(oldIndex, newIndex);
+        if (SplitMembers(tab) is { Count: 2 } members)
+        {
+            var firstIndex = Tabs.IndexOf(members[0]);
+            var secondIndex = Tabs.IndexOf(members[1]);
+            if (firstIndex >= 0 && secondIndex == firstIndex + 1)
+            {
+                // 落在拆分对自身槽位里不换位：拆分内部顺序保持稳定（与 Chromium 的集合拖拽一致）。
+                if (newIndex == firstIndex || newIndex == secondIndex)
+                {
+                    return;
+                }
+
+                var isFirst = ReferenceEquals(tab, members[0]);
+                var desiredTabIndex = Math.Clamp(newIndex, 0, Tabs.Count - 1);
+                var start = Math.Clamp(isFirst ? desiredTabIndex : desiredTabIndex - 1, 0, Tabs.Count - 2);
+                if (start != firstIndex)
+                {
+                    if (start < firstIndex)
+                    {
+                        Tabs.Move(firstIndex, start);
+                        Tabs.Move(secondIndex, start + 1);
+                    }
+                    else
+                    {
+                        Tabs.Move(secondIndex, start + 1);
+                        Tabs.Move(firstIndex, start);
+                    }
+
+                    _logger.LogDebug(
+                        "拆分对整组移动：拖标签 {TabId}，块起点 {From} → {Start}",
+                        tab.Id, firstIndex, start);
+                }
+            }
+        }
+        else
+        {
+            // 普通标签被拖过拆分对时不能插到两个拆分标签中间（那会拆散拆分视图）：
+            // 落点落在拆分对的某个槽位上时，按「拖入前在拆分对的左侧还是右侧」映射到整对之前/之后。
+            var adjusted = newIndex;
+            for (var guard = 0; guard < 4; guard++)
+            {
+                var containing = FindSplitPairContaining(adjusted);
+                if (containing is not { } pair)
+                {
+                    break;
+                }
+
+                var fromLeft = oldIndex < pair.First;
+                adjusted = adjusted == pair.First
+                    ? (fromLeft ? pair.First - 1 : pair.First)
+                    : (fromLeft ? pair.First + 1 : pair.Second + 1);
+                adjusted = Math.Clamp(adjusted, 0, Tabs.Count - 1);
+            }
+
+            if (adjusted != oldIndex)
+            {
+                Tabs.Move(oldIndex, adjusted);
+            }
+        }
+
+        // 普通标签被拖进拆分对中间 → 拆分失效，自动解散。
+        NormalizeSplits();
+    }
+
+    /// <summary>找出覆盖指定下标的拆分对（按当前标签条顺序的下标）；没有返回 null。</summary>
+    private (int First, int Second)? FindSplitPairContaining(int index)
+    {
+        foreach (var id in _splits.Keys)
+        {
+            int? first = null;
+            for (var i = 0; i < Tabs.Count; i++)
+            {
+                if (!string.Equals(Tabs[i].SplitId, id, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (first is null)
+                {
+                    first = i;
+                }
+                else if (first + 1 == i)
+                {
+                    if (index == first || index == i)
+                    {
+                        return (first.Value, i);
+                    }
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>把当前应用主题写进某个标签的 profile；失败只记日志，不影响浏览。</summary>
@@ -503,7 +626,8 @@ public sealed class TabManager
         var now = DateTime.UtcNow;
         foreach (var tab in Tabs)
         {
-            if (tab.IsActive || !tab.IsInitialized || tab.IsSuspended)
+            // 拆分视图里的另一侧虽然 IsActive 为 false，但正和激活页一起显示，不能休眠。
+            if (tab.IsActive || IsShownInSplit(tab) || !tab.IsInitialized || tab.IsSuspended)
             {
                 continue;
             }
@@ -529,6 +653,12 @@ public sealed class TabManager
             return;
         }
 
+        // 跨窗口拖拽时拆分不再成立：拆分成对的两个标签都恢复为普通标签（被拖走的这一侧清掉标记）。
+        if (!string.IsNullOrEmpty(tab.SplitId))
+        {
+            RemoveSplit(tab.SplitId, refresh: false);
+        }
+
         var wasActive = ReferenceEquals(tab, ActiveTab);
         Tabs.Remove(tab);
         Host?.DetachTab(tab);
@@ -544,6 +674,7 @@ public sealed class TabManager
         if (Tabs.Count == 0)
         {
             // 最后一个标签被拖走了：本窗口没有存在的意义（与 Chrome 一致）。
+            RefreshView();
             ActiveTabChanged?.Invoke(this, null);
             LastTabClosed?.Invoke(this, EventArgs.Empty);
             return;
@@ -553,6 +684,10 @@ public sealed class TabManager
         {
             Activate(Tabs[Math.Min(index, Tabs.Count - 1)]);
         }
+        else
+        {
+            RefreshView();
+        }
     }
 
     /// <summary>接收从别的窗口迁移来的标签（引擎与页面状态都保留）。</summary>
@@ -561,12 +696,15 @@ public sealed class TabManager
     public void Adopt(BrowserTab tab, int? insertAt = null)
     {
         tab.Owner = this;
+        tab.SplitId = null;     // 跨窗口迁移会解散拆分，落进新窗口的是普通标签
         Tabs.Add(tab);
 
         if (insertAt is { } index && index >= 0 && index < Tabs.Count - 1)
         {
             Tabs.Move(Tabs.Count - 1, index);
         }
+
+        NormalizeSplits();
 
         if (tab.View is { } view)
         {
@@ -679,7 +817,300 @@ public sealed class TabManager
         }
 
         Tabs.Clear();
+        _splits.Clear();
         ActiveTab = null;
+    }
+
+    // --------------------------------------------------------------------- //
+    // 拆分视图（对齐 Chromium split tabs：两个标签共享一个 SplitId，必须相邻）
+    // --------------------------------------------------------------------- //
+
+    /// <summary>某个标签所属拆分视图的状态；不在拆分里返回 <c>null</c>。</summary>
+    public SplitViewState? SplitStateOf(BrowserTab? tab) =>
+        tab?.SplitId is { Length: > 0 } id && _splits.TryGetValue(id, out var state) ? state : null;
+
+    /// <summary>某个标签所属拆分视图的成员，按标签条顺序排列；不在拆分里返回空列表。</summary>
+    public IReadOnlyList<BrowserTab> SplitMembers(BrowserTab? tab)
+    {
+        if (tab?.SplitId is not { Length: > 0 } id || !_splits.ContainsKey(id))
+        {
+            return [];
+        }
+
+        return Tabs.Where(t => string.Equals(t.SplitId, id, StringComparison.Ordinal)).ToList();
+    }
+
+    /// <summary>拆分视图里的另一侧；不在拆分里返回 <c>null</c>。</summary>
+    public BrowserTab? SplitPartner(BrowserTab tab) =>
+        SplitMembers(tab).FirstOrDefault(t => !ReferenceEquals(t, tab));
+
+    /// <summary>
+    /// 把两个普通标签放进同一个拆分视图（左右并排）。会把两者挪到一起（保持相对顺序），
+    /// 并立即唤醒/按需加载两侧页面。
+    /// </summary>
+    public bool Split(BrowserTab first, BrowserTab second, SplitViewLayout layout = SplitViewLayout.SideBySide)
+    {
+        if (!CreateSplit(first, second, layout, SplitViews.DefaultRatio, ensureEngines: true))
+        {
+            return false;
+        }
+
+        RefreshView();
+        return true;
+    }
+
+    /// <summary>从会话恢复一个拆分视图（不主动创建后台标签的引擎）。</summary>
+    public bool RestoreSplit(BrowserTab first, BrowserTab second, SplitViewLayout layout, double ratio)
+    {
+        if (!CreateSplit(first, second, layout, SplitViews.ClampRatio(ratio), ensureEngines: false))
+        {
+            return false;
+        }
+
+        RefreshView();
+
+        // 恢复时激活标签可能已经在激活状态（CreateAsync 会提前激活第一个立即加载的标签），
+        // 因此这里要主动把「激活标签所在拆分」的另一侧引擎补上。
+        if (ActiveTab is { } active
+            && SplitStateOf(active) is { } activeState
+            && string.Equals(activeState.Id, SplitStateOf(first)?.Id, StringComparison.Ordinal))
+        {
+            foreach (var tab in SplitMembers(active))
+            {
+                tab.Resume();
+                if (!tab.IsInitialized)
+                {
+                    _ = TryEnsureEngineAsync(tab);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private bool CreateSplit(BrowserTab first, BrowserTab second, SplitViewLayout layout, double ratio, bool ensureEngines)
+    {
+        if (ReferenceEquals(first, second)
+            || !Tabs.Contains(first)
+            || !Tabs.Contains(second)
+            || SplitStateOf(first) is not null
+            || SplitStateOf(second) is not null)
+        {
+            return false;
+        }
+
+        // 拆分对必须相邻：保持两者在标签条里的相对顺序，把靠后的那个挪到靠前的那一个右侧。
+        var firstIndex = Tabs.IndexOf(first);
+        var secondIndex = Tabs.IndexOf(second);
+        var left = firstIndex < secondIndex ? first : second;
+        var right = ReferenceEquals(left, first) ? second : first;
+        var rightIndex = Tabs.IndexOf(right);
+        var targetIndex = Tabs.IndexOf(left) + 1;
+        if (rightIndex != targetIndex)
+        {
+            Tabs.Move(rightIndex, targetIndex);
+        }
+
+        var id = Guid.NewGuid().ToString("N");
+        _splits[id] = new SplitViewState(id, layout, SplitViews.ClampRatio(ratio));
+        left.SplitId = id;
+        right.SplitId = id;
+
+        if (ensureEngines)
+        {
+            foreach (var tab in new[] { left, right })
+            {
+                tab.Resume();
+                if (!tab.IsInitialized)
+                {
+                    _ = TryEnsureEngineAsync(tab);
+                }
+            }
+        }
+
+        _logger.LogDebug(
+            "创建拆分视图 {SplitId}：标签 {FirstId} ↔ {SecondId}（{Layout}）",
+            id, left.Id, right.Id, SplitViews.ToStorageString(layout));
+        return true;
+    }
+
+    /// <summary>退出某个标签所在的拆分视图（两个标签都保留为普通标签）。</summary>
+    public void Unsplit(BrowserTab tab)
+    {
+        if (tab.SplitId is { Length: > 0 } id)
+        {
+            RemoveSplit(id, refresh: true);
+            _logger.LogDebug("退出拆分视图 {SplitId}：标签 {TabId}", id, tab.Id);
+        }
+    }
+
+    /// <summary>切换拆分视图的排列方向（并排 ↔ 堆叠），比例重置为对半。</summary>
+    public void ToggleSplitLayout(BrowserTab tab)
+    {
+        if (SplitStateOf(tab) is not { } state)
+        {
+            return;
+        }
+
+        var layout = SplitViews.Toggle(state.Layout);
+        _splits[state.Id] = state with { Layout = layout, Ratio = SplitViews.DefaultRatio };
+        RefreshView();
+        _logger.LogDebug("拆分视图 {SplitId} 切换方向为 {Layout}", state.Id, SplitViews.ToStorageString(layout));
+    }
+
+    /// <summary>记录用户拖动分隔条后的比例（已钳制）。</summary>
+    public void SetSplitRatio(BrowserTab? tab, double ratio)
+    {
+        if (SplitStateOf(tab) is { } state)
+        {
+            _splits[state.Id] = state with { Ratio = SplitViews.ClampRatio(ratio) };
+        }
+    }
+
+    /// <summary>
+    /// 把拆分视图外面的一侧（<paramref name="side"/>）换成 <paramref name="tab"/>：
+    /// 两者在标签条里互换位置，拆分保持原来的方向和比例，被换出的标签留在外面成为普通标签。
+    /// </summary>
+    public bool SwapIntoSplit(BrowserTab tab, BrowserTab side)
+    {
+        if (SplitStateOf(side) is not { } state
+            || ReferenceEquals(tab, side)
+            || !Tabs.Contains(tab)
+            || SplitStateOf(tab) is not null)
+        {
+            return false;
+        }
+
+        var members = SplitMembers(side);
+        if (members.Count != 2)
+        {
+            return false;
+        }
+
+        var sideIndex = Tabs.IndexOf(side);
+        var tabIndex = Tabs.IndexOf(tab);
+        if (sideIndex < 0 || tabIndex < 0)
+        {
+            return false;
+        }
+
+        // 互换位置：新标签占据原拆分侧的位置，原拆分侧落到新标签原来的位置（与 Chromium kSwap 一致）。
+        Tabs.Move(tabIndex, sideIndex);
+        var wasActive = ReferenceEquals(ActiveTab, side);
+        side.SplitId = null;
+        tab.SplitId = state.Id;
+
+        if (wasActive)
+        {
+            // 被换掉的正好是激活页：焦点跟到新换进来的标签（另一侧保持激活时不改动）。
+            Activate(tab);
+        }
+        else
+        {
+            RefreshView();
+        }
+
+        tab.Resume();
+        if (!tab.IsInitialized)
+        {
+            _ = TryEnsureEngineAsync(tab);
+        }
+
+        _logger.LogDebug("拆分视图 {SplitId} 换入标签 {TabId}（换出 {SideId}）", state.Id, tab.Id, side.Id);
+        return true;
+    }
+
+    /// <summary>把一条拆分关系改成指定方向/比例（会话恢复与内部整理用）。</summary>
+    public void UpdateSplit(BrowserTab tab, SplitViewLayout layout, double ratio)
+    {
+        if (SplitStateOf(tab) is not { } state)
+        {
+            return;
+        }
+
+        _splits[state.Id] = state with { Layout = layout, Ratio = SplitViews.ClampRatio(ratio) };
+        RefreshView();
+    }
+
+    private void RemoveSplit(string id, bool refresh)
+    {
+        if (!_splits.Remove(id, out _))
+        {
+            return;
+        }
+
+        foreach (var tab in Tabs.Where(t => string.Equals(t.SplitId, id, StringComparison.Ordinal)))
+        {
+            tab.SplitId = null;
+        }
+
+        if (refresh)
+        {
+            RefreshView();
+        }
+    }
+
+    /// <summary>
+    /// 保证「同一拆分的两个标签相邻且恰好两个」这个不变量：被新插入/拖进别的标签隔开时解散拆分。
+    /// </summary>
+    private void NormalizeSplits()
+    {
+        if (_splits.Count == 0)
+        {
+            return;
+        }
+
+        var broken = new List<string>();
+        foreach (var id in _splits.Keys)
+        {
+            var indices = Enumerable.Range(0, Tabs.Count)
+                .Where(i => string.Equals(Tabs[i].SplitId, id, StringComparison.Ordinal))
+                .ToList();
+            if (indices.Count != 2 || indices[1] != indices[0] + 1)
+            {
+                broken.Add(id);
+            }
+        }
+
+        if (broken.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var id in broken)
+        {
+            RemoveSplit(id, refresh: false);
+            _logger.LogDebug("拆分视图 {SplitId} 不再相邻，已自动解散", id);
+        }
+
+        RefreshView();
+    }
+
+    private bool IsShownInSplit(BrowserTab tab)
+    {
+        if (SplitStateOf(tab) is not { } state)
+        {
+            return false;
+        }
+
+        return ActiveTab is not null
+            && string.Equals(ActiveTab.SplitId, state.Id, StringComparison.Ordinal);
+    }
+
+    /// <summary>把当前激活页与拆分视图状态同步给内容区宿主。</summary>
+    private void RefreshView()
+    {
+        if (ActiveTab is { } active && SplitStateOf(active) is { } state)
+        {
+            var members = SplitMembers(active);
+            if (members.Count == 2)
+            {
+                Host?.UpdateContent(active, members[0], members[1], state.Layout, state.Ratio);
+                return;
+            }
+        }
+
+        Host?.UpdateContent(ActiveTab, null, null, SplitViewLayout.SideBySide, SplitViews.DefaultRatio);
     }
 }
 

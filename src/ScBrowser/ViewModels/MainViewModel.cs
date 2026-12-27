@@ -674,7 +674,8 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task StartAsync(
         IReadOnlyList<string>? urls = null,
         int activeIndex = 0,
-        IReadOnlyList<SessionTabGroup?>? groups = null)
+        IReadOnlyList<SessionTabGroup?>? groups = null,
+        IReadOnlyList<SessionTabSplit?>? splits = null)
     {
         if (urls is null || urls.Count == 0)
         {
@@ -700,6 +701,39 @@ public sealed partial class MainViewModel : ObservableObject
             if (isActive)
             {
                 toActivate = tab;
+            }
+        }
+
+        // 恢复拆分视图：按 Split Id 把两个标签配成一对（保存时同一对共享 Id/方向/比例）。
+        if (splits is not null && splits.Count > 0)
+        {
+            var bySplit = new Dictionary<string, (List<BrowserTab> Tabs, SessionTabSplit Info)>(StringComparer.Ordinal);
+            for (var i = 0; i < _tabs.Tabs.Count && i < splits.Count; i++)
+            {
+                if (splits[i] is not { } split)
+                {
+                    continue;
+                }
+
+                if (!bySplit.TryGetValue(split.Id, out var entry))
+                {
+                    entry = ([], split);
+                    bySplit[split.Id] = entry;
+                }
+
+                entry.Tabs.Add(_tabs.Tabs[i]);
+            }
+
+            foreach (var (_, (members, info)) in bySplit)
+            {
+                if (members.Count == 2)
+                {
+                    _tabs.RestoreSplit(
+                        members[0],
+                        members[1],
+                        SplitViews.ParseLayout(info.Layout),
+                        info.Ratio);
+                }
             }
         }
 

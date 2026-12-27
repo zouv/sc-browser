@@ -150,4 +150,24 @@
   `VerifyNotClosing`（「在窗口关闭期间…无法调用 Close」）；所有关闭入口统一走
   `BookmarkMenuWindow.CloseOnce()`。
 
+### 3.9 拆分视图（对齐 Chromium split tabs）
+
+- **模型**：同一拆分的两个标签共享 `BrowserTab.SplitId`；方向与分隔比例存在 `TabManager._splits`
+  （`SplitViewState`，纯换算在 `Browser/SplitView.cs`）。**不变量：同一拆分的两个标签恰好两个且相邻**；
+  新标签插进中间、普通标签拖进中间、跨窗口迁移都会自动解散（`NormalizeSplits` / `ReleaseTab`）。
+- **创建/整理**：右键菜单 `TabMenu_SplitWith` → `TabManager.Split`（把两者挪到一起并加载两侧引擎）；
+  当前标签自己触发时先新建一个标签再配对（Chromium `NewSplitTab` 语义）；`SwapIntoSplit` 与新标签
+  互换标签条位置、被换出的标签变普通；整理子菜单提供 `Unsplit` / 关闭某一侧（`Close` 前自动解散）/
+  `ToggleSplitLayout`（并排 ↔ 堆叠，比例重置 50%）。
+- **拖拽**：`TabManager.Move` 对拆分对做整组移动（块起点按拖的是左/右标签换算），
+  拖完后 `MainWindow.UpdateDragPosition` 必须重读 `Tabs.IndexOf(_dragTab)`（最终下标不一定等于落点下标）。
+- **内容区**：`TabManager.RefreshView` 把 `(active, splitFirst, splitSecond, layout, ratio)` 交给
+  `IBrowserTabHost.UpdateContent`。`BrowserContentHost` 用 Grid 两列/两行 + 独立列/行的 `GridSplitter`
+  （airspace：分隔条绝不能压到 WebView2 上），`OnSplitterDragCompleted` 把星号列比例写回
+  `TabManager.SetSplitRatio`；另一侧 WebView2 的 `GotFocus`（WebView2 WPF 控件由 controller 的 GotFocus
+  转发）通知 `MainWindow` 激活该标签。
+- **会话**：`SessionSnapshot.Splits` 与 `Urls` 等长（旧文件没有该字段时为 null 兼容）；
+  `MainViewModel.StartAsync` 按 Id 配对恢复；若激活标签已在激活态导致 `Activate` 早退，
+  `RestoreSplit` 会自行补齐激活对另一侧的引擎。
+
 ---

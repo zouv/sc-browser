@@ -9,12 +9,18 @@ namespace ScBrowser.Services;
 /// <summary>会话里一个标签所属的组（没有组时为 <c>null</c>）。</summary>
 public sealed record SessionTabGroup(string Name, string Color);
 
-/// <summary>一次会话的快照。<paramref name="Groups"/> 与 <paramref name="Urls"/> 等长，逐项对应。</summary>
+/// <summary>会话里一个标签所属的拆分视图（不在拆分里时为 <c>null</c>）；同一对共享 Id。</summary>
+public sealed record SessionTabSplit(string Id, string Layout, double Ratio);
+
+/// <summary>
+/// 一次会话的快照。<paramref name="Groups"/> / <paramref name="Splits"/> 与 <paramref name="Urls"/> 等长，逐项对应。
+/// </summary>
 public sealed record SessionSnapshot(
     IReadOnlyList<string> Urls,
     IReadOnlyList<SessionTabGroup?>? Groups,
     int ActiveIndex,
-    DateTimeOffset SavedAt);
+    DateTimeOffset SavedAt,
+    IReadOnlyList<SessionTabSplit?>? Splits = null);
 
 /// <summary>
 /// 会话保存与恢复：退出时记下打开的标签页（含标签组），下次启动还原。
@@ -29,11 +35,15 @@ public sealed class SessionStore
     /// <summary>
     /// 保存会话。<paramref name="urls"/> 与 <paramref name="groups"/> 逐项对应（长度可不同，缺的按无组处理）。
     /// </summary>
-    public void Save(IReadOnlyList<string> urls, IReadOnlyList<SessionTabGroup?> groups, int activeIndex)
+    public void Save(
+        IReadOnlyList<string> urls,
+        IReadOnlyList<SessionTabGroup?> groups,
+        int activeIndex,
+        IReadOnlyList<SessionTabSplit?>? splits = null)
     {
         try
         {
-            var snapshot = BuildSnapshot(urls, groups, activeIndex);
+            var snapshot = BuildSnapshot(urls, groups, activeIndex, splits);
             if (snapshot is null)
             {
                 Clear();
@@ -57,10 +67,12 @@ public sealed class SessionStore
     internal static SessionSnapshot? BuildSnapshot(
         IReadOnlyList<string> urls,
         IReadOnlyList<SessionTabGroup?> groups,
-        int activeIndex)
+        int activeIndex,
+        IReadOnlyList<SessionTabSplit?>? splits = null)
     {
         var meaningfulUrls = new List<string>();
         var meaningfulGroups = new List<SessionTabGroup?>();
+        var meaningfulSplits = splits is null ? null : new List<SessionTabSplit?>();
 
         for (var i = 0; i < urls.Count; i++)
         {
@@ -71,6 +83,7 @@ public sealed class SessionStore
 
             meaningfulUrls.Add(urls[i]);
             meaningfulGroups.Add(i < groups.Count ? groups[i] : null);
+            meaningfulSplits?.Add(splits is not null && i < splits.Count ? splits[i] : null);
         }
 
         if (meaningfulUrls.Count == 0)
@@ -82,7 +95,8 @@ public sealed class SessionStore
             meaningfulUrls,
             meaningfulGroups,
             Math.Clamp(activeIndex, 0, meaningfulUrls.Count - 1),
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            meaningfulSplits);
     }
 
     public SessionSnapshot? Load()
@@ -138,15 +152,37 @@ public sealed class SessionStore
                 : null)
             .ToList();
 
-    /// <summary>老会话文件没有 Groups 时补成等长的 null 列表；激活下标钳到范围内。</summary>
+    /// <summary>与 <see cref="SnapshotUrls"/> 一一对应的拆分视图列表（同一对共享 Id/方向/比例）。</summary>
+    public static IReadOnlyList<SessionTabSplit?> SnapshotSplits(TabManager manager) =>
+        manager.Tabs.Where(t => !string.IsNullOrWhiteSpace(t.DisplayUrl))
+            .Select(t => manager.SplitStateOf(t) is { } state
+                ? new SessionTabSplit(state.Id, SplitViews.ToStorageString(state.Layout), state.Ratio)
+                : null)
+            .ToList();
+
+    /// <summary>老会话文件没有 Groups / Splits 时补成等长 null 列表；激活下标钳到范围内。</summary>
     internal static SessionSnapshot Normalize(SessionSnapshot snapshot)
     {
         var index = Math.Clamp(snapshot.ActiveIndex, 0, snapshot.Urls.Count - 1);
         var groups = snapshot.Groups is null
             ? Enumerable.Repeat<SessionTabGroup?>(null, snapshot.Urls.Count).ToList()
             : PadGroups(snapshot.Groups, snapshot.Urls.Count);
+        var splits = snapshot.Splits is null
+            ? null
+            : PadSplits(snapshot.Splits, snapshot.Urls.Count);
 
-        return snapshot with { ActiveIndex = index, Groups = groups };
+        return snapshot with { ActiveIndex = index, Groups = groups, Splits = splits };
+    }
+
+    private static List<SessionTabSplit?> PadSplits(IReadOnlyList<SessionTabSplit?> splits, int count)
+    {
+        var result = new List<SessionTabSplit?>(count);
+        for (var i = 0; i < count; i++)
+        {
+            result.Add(i < splits.Count ? splits[i] : null);
+        }
+
+        return result;
     }
 
     private static List<SessionTabGroup?> PadGroups(IReadOnlyList<SessionTabGroup?> groups, int count)

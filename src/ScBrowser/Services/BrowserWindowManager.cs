@@ -358,13 +358,18 @@ public sealed class BrowserWindowManager
         }
 
         var activeIndex = tabs!.ActiveTab is null ? 0 : tabs.Tabs.IndexOf(tabs.ActiveTab);
-        var key = string.Join('\n', snapshot) + "\n#" + activeIndex;
+        var groups = SessionStore.SnapshotGroups(tabs!.Tabs);
+        var splits = SessionStore.SnapshotSplits(tabs!);
+        var key = string.Join('\n', snapshot)
+                  + "\n#" + activeIndex
+                  + "\nG" + string.Join('|', groups.Select(g => g is null ? "-" : $"{g.Name}:{g.Color}"))
+                  + "\nS" + string.Join('|', splits.Select(s => s is null ? "-" : $"{s.Id}:{s.Layout}:{s.Ratio:0.###}"));
         if (key == _lastSavedSessionKey)
         {
             return;
         }
 
-        _session.Save(snapshot, SessionStore.SnapshotGroups(tabs!.Tabs), activeIndex);
+        _session.Save(snapshot, groups, activeIndex, splits);
         _lastSavedSessionKey = key;
     }
 

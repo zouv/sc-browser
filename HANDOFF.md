@@ -17,38 +17,20 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-15
-- **整体状态**：✅ 无进行中的开发任务（**v0.7.4 已发布**；另含未发布的标签拖拽修复）
+- **最近更新**：2026-12-27
+- **整体状态**：✅ **v0.8.0 已发布**；无进行中的开发任务
 - **当前分支（必填）**：`main`
 - **最后验证状态**：
-  · 2026-12-15：**修复标签拖拽「拖不动」**（被拖主体从模板内 Button 改为面板子元素容器
-    `FindTabContainer`，使 `TabStripSlideAnimator` 正确排除被拖容器、ZIndex 生效）；
-    隔离实例实跑验证：换位后截图被拖标签恒贴指针（修复前会被补偿回旧槽位），重排与拖出分窗正常。
-    **修复移动/缩放主窗口时 Ctrl+F 查找面板不跟随**：`OnWindowGeometryChanged` 调
-    `RepositionFindWindow` 按内容区重算位置；隔离实例实跑拖动主窗口 (+200,+120)，查找窗口同步位移
-    (+200,+120)。查找面板改为圆角（AllowsTransparency + Border CornerRadius=8），实跑 Ctrl+F
-    后焦点在输入框、键入 abc 正常、截图确认圆角。
-    `sh manager.sh verify` ✅（0 警告 + 207/207 单测 + 文档体检 0 警告）。
-  · 2026-12-07：**v0.7.4 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.4，
-    上传 `ScBrowser_0.7.4_x64-setup.exe`（49,162,056 B）与 `ScBrowser_0.7.4_x64-unpack.zip`（66,011,995 B））；
-    发布闸门 `sh manager.sh verify` ✅（0 警告 + **207/207** 单测 + 文档体检 0 警告）；`sh manager.sh package` ✅；
-    隐私自查通过（release exe `CompanyName=ScBrowser`、setup `CompanyName=zouv`；Debug zip 未上传）。
-    本版修复：① 自绘标题栏（标签条空白处）双击无法最大化 / 还原，改由
-    `NativeMethods.EnableCaptionDoubleClick` 接管 `WM_NCLBUTTONDBLCLK`；② Ctrl+F5 / Shift+F5 未触发
-    忽略缓存刷新。实跑：隔离实例真实鼠标双击标签条空白处 `IsZoomed` False→True；最大化后直接投递
-    同一条 `WM_NCLBUTTONDBLCLK` → False（还原）。
-  · 2026-12-01：**v0.7.3 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.3，
-    上传 `ScBrowser_0.7.3_x64-setup.exe`（49,161,871 B）与 `ScBrowser_0.7.3_x64-unpack.zip`（66,012,112 B））；
-    发布闸门 `sh manager.sh verify` ✅（构建 0 警告 + **207/207** 单测 + 文档体检 0 警告）；`sh manager.sh package` ✅；
-    隐私自查通过（release exe `CompanyName=ScBrowser`、setup `CompanyName=zouv`；Debug zip 未上传）。
-    本版修复：惰性标签初始化窗口内 F5/Ctrl+R 触发 WebView2 误报错误框；实跑回归：旧 release 构建稳定复现 FTL，
-    修复后的 Debug 构建同脚本无 FTL、刷新正常（本地服务器收到 33 次重载请求）。根因/修法见 `arch/pitfalls.md` §7 与 `CHANGELOG [0.7.3]`。
-  · 2026-11-24：**v0.7.2 已提交推送并发布**（https://github.com/zouv/sc-browser/releases/tag/v0.7.2，
-    上传 `ScBrowser_0.7.2_x64-setup.exe`（49,157,896 B）与 `ScBrowser_0.7.2_x64-unpack.zip`（66,011,978 B））；
-    发布闸门 `sh manager.sh verify` ✅（构建 0 警告 + **207/207** 单测 + 文档体检 0 警告）；
-    `sh manager.sh package` ✅；隐私自查通过（release exe `CompanyName=ScBrowser`、setup `CompanyName=zouv`；Debug zip 未上传）。
-  · 更早的 v0.7.1 / v0.7.0 / v0.6.0 / v0.5.0 / v0.4.2 / v0.4.1 / v0.4.0 / v0.3.0 发布细节见 `CHANGELOG.md` / `ROADMAP.md`。
-  · 未实跑：密码保存/自动填充、标签组 UI、uBlock 弹窗实际 UI、后台休眠、内核重建、打印/另存为、证书提示、默认浏览器注册。
+  · 2026-12-27：**新增标签拆分视图**（右键菜单显示/移入/整理；双 WebView2 并排或上下堆叠 + GridSplitter；
+    拆分对整组拖拽；会话 `Splits` 持久化）；**加固标签拖拽长时间运行/异常中断后的捕获残留**（捕获丢失、
+    标签移出集合、窗口关闭、新拖拽前清理；拖拽期间摘低层滚轮钩子；面板缓存校验）。
+    隔离 Debug 实例实跑：菜单建拆分/并排与堆叠切换/分隔条拖动/点击另一侧页面切激活/与左或右视图交换/
+    退出拆分/关闭右侧视图/关闭重开恢复拆分会话/拖拆分对整组移动/普通标签跨拆分对拖动不拆散；截图核对。
+    `sh manager.sh verify` ✅（0 警告 + **218/218** 单测 + 文档体检 0 警告）。
+  · 2026-12-15：**修复标签拖拽「拖不动」**（被拖主体改容器 `FindTabContainer`）与 Ctrl+F 查找面板跟随窗口/圆角；
+    隔离实例实跑通过；`sh manager.sh verify` ✅（0 警告 + 207/207 单测 + 文档体检 0 警告）。
+  · v0.7.4 及更早版本发布细节见 `CHANGELOG.md` / `ROADMAP.md`；「未实跑」清单：密码保存/自动填充、标签组 UI、
+    uBlock 弹窗实际 UI、后台休眠、内核重建、打印/另存为、证书提示、默认浏览器注册。
 
 ---
 
@@ -134,6 +116,9 @@
   详见 `ARCHITECTURE.md` §7。
 - **打包统一到 `dist/`，脚本名为 `package`**：产物与安装器细节见 `ARCHITECTURE.md` §6 与 `docs/02-使用说明.md`；
   安装器只删程序文件，**绝不删** `%LOCALAPPDATA%\sc-browser` 用户数据。
+- **拆分视图对齐 Chromium split tabs 的双标签最小集**：两个标签共享 `SplitId` 且必须相邻
+  （插入/跨窗口拖拽自动解散）；内容区两个 WebView2 + 独立列/行的 `GridSplitter` 避开 airspace；
+  方向/比例存 `TabManager._splits` 并随会话持久化。详见 `arch/flows.md` §3.9。
 
 ---
 

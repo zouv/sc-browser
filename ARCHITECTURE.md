@@ -18,7 +18,7 @@ C# 宿主用 SQLite 存历史/书签/下载，用消息桥与 WebUI 双向通信
                     ┌─────────────────── WPF 外壳（NativeMethods / Themes）───────────────────┐
                     │  MainWindow.xaml  ←→  MainViewModel                                    │
                     │        │                  │                                            │
-                    │  BrowserContentHost ──────┘  （IBrowserTabHost：挂载/切换 WebView2）    │
+                    │  BrowserContentHost ──────┘  （IBrowserTabHost：挂载/切换/拆分双窗格） │
                     └────────┬───────────────────────────────────────────────────────────────┘
                              │ 持有
                     ┌────────▼─────────┐
@@ -52,6 +52,7 @@ C# 宿主用 SQLite 存历史/书签/下载，用消息桥与 WebUI 双向通信
 |---|---|---|---|
 | 改外壳 UI（标签条/工具栏/地址栏/窗口按钮） | `Views/MainWindow.xaml(.cs)`、`Views/TabStripMetrics.cs`、`Themes/*`、`Interop/NativeMethods.cs`、`Common/Converters.cs` | Browser/、Storage/、Assets/ | §2.1、§7 |
 | 改标签页行为（导航/事件/安全图标/favicon/重开/拖拽排序/新建位置） | `Browser/BrowserTab.cs`、`Browser/TabManager.cs`、`Browser/TabInsertion.cs`、`Browser/ClosedTabHistory.cs` | Views/（除非动标签条交互）、Assets/、Storage/ | §2.2 |
+| 改拆分视图（标签配对/双窗格/分隔条/菜单） | `Browser/SplitView.cs`、`Browser/TabManager.cs`（拆分视图段）、`Browser/IBrowserTabHost.cs`、`Views/Controls/BrowserContentHost.cs`、`Views/MainWindow.xaml(.cs)`（`TabMenu_*`）、`Services/SessionStore.cs` | Storage/、Assets/ | §2.2、arch/flows.md §3.9 |
 | 改链接悬停地址提示 | `Views/MainWindow.Status.cs`、`Views/LinkStatusWindow.xaml(.cs)`、`Interop/NativeMethods.cs`（`MakeClickThrough`） | Browser/、Storage/、Assets/ | §2.1、§7 |
 | 多窗口 / 无痕 / 窗口级装配 | `Services/BrowserWindowManager.cs`、`Browser/BrowserSession.cs`、`Views/MainWindow.xaml.cs`（窗口与几何部分） | Storage/、Assets/ | arch/flows.md §3.5 |
 | 改地址栏（解析/下拉建议） | `Browser/AddressBarResolver.cs`、`Services/OmniboxSuggestions.cs`、`Views/AddressBarPopup.xaml(.cs)`、`ViewModels/MainViewModel.cs`（Suggestions 部分） | Storage/、Assets/ | arch/flows.md §3.6 |
@@ -88,12 +89,13 @@ C# 宿主用 SQLite 存历史/书签/下载，用消息桥与 WebUI 双向通信
 | `docs/icons/` + `src/ScBrowser/Assets/sc-browser.ico` + `src/ScBrowser/Assets/ui/common/sc-browser.svg` | 图标 SVG 源文件与各尺寸导出；ICO 用于 exe、窗口、内部标签页和安装器，WebUI 用 SVG 副本 | 换图标 |
 | `src/ScBrowser/Browser/BrowserEnvironmentProvider.cs` | 创建并缓存**唯一**的 WebView2 环境（含扩展总开关、Edge JSON 查看器开关） | 改环境级选项（代理/扩展开关/浏览器参数） |
 | `src/ScBrowser/Browser/BrowserTab.cs` | **单标签页**：全部可观察状态 + **按需创建**的 WebView2 引擎 + 事件接线 + 页内查找（原生/JS 兜底） | 改单页行为（导航/事件/图标/查找）；引擎生命周期见 §7 |
-| `src/ScBrowser/Browser/TabManager.cs` | 标签集合中枢：创建（含惰性）/关闭/切换/相邻选择/历史记录 + **按需初始化引擎** + 网页颜色方案 + Ctrl+单击的右侧插入 | 改标签生命周期语义 |
+| `src/ScBrowser/Browser/TabManager.cs` | 标签集合中枢：创建（含惰性）/关闭/切换/相邻选择/历史记录 + **按需初始化引擎** + 网页颜色方案 + Ctrl+单击的右侧插入 + **拆分视图**（配对/解散/交换/整组移动/会话恢复） | 改标签生命周期语义 / 拆分视图行为 |
 | `src/ScBrowser/Browser/TabInsertion.cs` | 「Ctrl+单击新标签插在哪」的纯函数：发起标签右侧、跳过由它连续打开的标签（`Opener` 链） | 改新标签排列规则 |
 | `src/ScBrowser/Browser/WebTheme.cs` | 应用主题 → `CoreWebView2Profile.PreferredColorScheme` 映射 | 改「深色如何影响网页」 |
 | `src/ScBrowser/Browser/BrowserSession.cs` | 会话类型（普通/无痕）→ WebView2 控制器选项 | 加新的隔离会话 |
 | `src/ScBrowser/Browser/ClosedTabHistory.cs` | 「最近关闭的标签」栈（Ctrl+Shift+T，容量 25） | 改重开策略 |
-| `src/ScBrowser/Browser/IBrowserTabHost.cs` | 内容区宿主抽象（视图层实现，防 TabManager 依赖控件） | 改挂载约定 |
+| `src/ScBrowser/Browser/IBrowserTabHost.cs` | 内容区宿主抽象（视图层实现，防 TabManager 依赖控件）；`UpdateContent` 同时下发激活页与拆分对 | 改挂载/显示约定 |
+| `src/ScBrowser/Browser/SplitView.cs` | 拆分视图的纯换算：`SplitViewLayout`（并排/堆叠）、`SplitViewState`、比例钳制/方向切换/持久化字符串 | 改拆分布局规则 |
 | `src/ScBrowser/Browser/InternalPageRegistry.cs` | `browser://<页面>/` 自定义 scheme：地址解析、资源路径、**每页消息白名单** | 新增内部页面 / 调整页面权限 |
 | `src/ScBrowser/Browser/AddressBarResolver.cs` | 地址栏输入 → 地址/搜索词判定 | 改地址解析规则 |
 | `src/ScBrowser/Browser/SecurityState.cs` | 安全状态枚举（锁形图标语义） | 加安全状态 |
@@ -112,14 +114,14 @@ C# 宿主用 SQLite 存历史/书签/下载，用消息桥与 WebUI 双向通信
 | `src/ScBrowser/Services/BrowserWindowManager.cs` | **窗口总管**：按窗口组装 TabManager/MainViewModel/MainWindow，跟踪并聚合跨窗口事件 | 加窗口级能力、会话保存 |
 | `src/ScBrowser/Services/WindowPlacement.cs` | 窗口几何的合法性判断与钳制（纯函数） | 改窗口记忆行为 |
 | `src/ScBrowser/Services/OmniboxSuggestions.cs` | 地址栏下拉候选构建（纯函数：搜索行 / 直接打开 / 历史匹配排序） | 改下拉内容 |
-| `src/ScBrowser/Services/SessionStore.cs` | 会话保存/恢复（JSON） | 改会话内容 |
+| `src/ScBrowser/Services/SessionStore.cs` | 会话保存/恢复（JSON，含标签组与拆分视图对齐/兼容旧文件） | 改会话内容 |
 | `src/ScBrowser/Services/DownloadManager.cs` | 下载接管、进度节流落盘、列表 | 改下载行为 |
 | `src/ScBrowser/Services/StartupCommandRunner.cs` | 命令行参数：网址/本地文件（`ExtractUrls`）、`--install-extension` | 加启动参数 |
 | `src/ScBrowser/Services/SingleInstance.cs` | 单实例锁 + 命名管道转发二次启动参数（按数据根目录区分） | 改二次启动行为 |
 | `src/ScBrowser/Services/DefaultBrowserService.cs` | 注册 ProgID / URL 关联（HKCU，按用户）并打开系统「默认应用」 | 改默认浏览器行为 |
 | `src/ScBrowser/ViewModels/MainViewModel.cs` | 外壳状态投影与命令（不碰 WebView2） | 加工具栏/菜单命令 |
 | `src/ScBrowser/Views/MainWindow.xaml(.cs)` | 外壳布局（含自绘窗口边框 + 浮动查找条）+ 窗口外观 + **键盘快捷键** | 改外壳结构/快捷键/查找条 |
-| `src/ScBrowser/Views/Controls/BrowserContentHost.cs` | 内容区宿主实现（WebView2 挂载与显示切换） | 改内容区挂载方式 |
+| `src/ScBrowser/Views/Controls/BrowserContentHost.cs` | 内容区宿主实现（WebView2 挂载、单页切换、拆分视图双窗格 + `GridSplitter`） | 改内容区挂载/拆分布局方式 |
 | `src/ScBrowser/Views/AddressBarPopup.xaml(.cs)` | 地址栏下拉浮层（独立顶层窗口，规避 airspace） | 改下拉外观/交互 |
 | `src/ScBrowser/Views/TabReorder.cs` | 标签拖拽的纯函数换算：落点（指针落在哪个槽位）、标签条命中判定（垂直容差 15 = Chrome 磁性）、让位动画补偿量 `SlideCompensation`，纯函数 + 单测 | 改拖拽落点 / 分窗判定规则 |
 | `src/ScBrowser/Views/TabStripMetrics.cs` | 标签宽度换算（纯函数 + 单测）：等宽、按可用宽度（已扣除「+」新建按钮）压缩、最小 28 / 最大 220，保证总宽不超视口 | 改标签宽度/溢出策略 |
@@ -185,6 +187,7 @@ C# 宿主用 SQLite 存历史/书签/下载，用消息桥与 WebUI 双向通信
 | arch/flows.md §3.6 | 地址栏下拉（omnibox 建议） | 改地址栏 |
 | arch/flows.md §3.7 | 标签惰性恢复（状态与引擎分离） | 改标签创建 / 会话恢复 |
 | arch/flows.md §3.8 | 输入接管与页内查找（滚轮 / JSON / 虚拟滚动） | 改标签条滚轮 / 页内查找 |
+| arch/flows.md §3.9 | 拆分视图（标签配对 / 双窗格 / 分隔条 / 会话恢复） | 改拆分视图 |
 
 ---
 

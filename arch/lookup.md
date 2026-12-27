@@ -21,7 +21,8 @@
 | 自定义工具栏（拼图/右键/固定） | `MainWindow.Toolbar.cs` 的 `ExtensionPuzzle_Click` / `Toolbar_RightClick` / `BuildCustomizeMenu`；`MainViewModel` 的 `ToggleExtensionPinned` / `ToggleHomeButton` | 拼图行内图钉用 `PreviewMouseLeftButtonDown` 拦点击防触发行点击；主页按钮显隐走 `ShowHomeButton` 设置（`IsHomeButtonVisible` 绑定） |
 | 标签条项的样式 | `Controls.xaml` 的 `BrowserTabButtonStyle` / `TabCloseButtonStyle` | `IsActive` 触发激活态背景 |
 | 窗口按钮（最小化/最大化/关闭） | `Controls.xaml` 的 `CaptionButtonStyle` / `CloseCaptionButtonStyle` + `MinimizeButton_Click` / `MaximizeRestoreButton_Click` / `CloseButton_Click` | **位于标题栏命中区内，必须 `IsHitTestVisibleInChrome`**，见 §7 |
-| 标签条交互（中键关 / 拖拽重排 / 拖出分窗 / 跨窗口合并 / 滚轮横滚 / 右键菜单） | `MainWindow.xaml.cs` 的 `TabButton_*` / `TabMenu_*` / `UpdateDragPosition`；`MainWindow.Tabs.cs` 的 `ContinueDrag` / `ProcessStripDrag` / `HandOffToWindow` / `DetachToNewWindow` / `TakeOver*Drag` / `FindTabContainer` / `ScrollStripTowardsElement` / `TabScroller_PreviewMouseWheel` / `TabStripWheelHook` / `OnTabWheelProbeTick`；菜单命令在 `MainViewModel` | 拖拽是**自己捕获鼠标**的实时状态机（不用 `DragDrop`），两态 `DragPhase`。**离开标签条立刻分窗、进入别的标签条立刻合并**；`_handOffPending` 防止预览+冒泡重复交接。落点 = `TabReorder.ResolveTargetIndex`（16px 水平滞后防抖动），是否离开标签条 = `TabReorder.IsInStrip`（垂直容差 15）。换位 = `Move → UpdateLayout() → 再读槽位`（不落地就是飘闪），让位/落回动画 = `TabStripSlideAnimator`，边缘自动滚动 = `ScrollStripTowardsElement`。**滚轮横滚**：焦点在网页时 WPF 收不到 WM_MOUSEWHEEL，靠 50ms 探针在悬停标签条期间临时装 `WH_MOUSE_LL`（`NativeMethods.InstallLowLevelMouseHook`）接管。详见 `flows.md` §3.8 |
+| 标签条交互（中键关 / 拖拽重排 / 拖出分窗 / 跨窗口合并 / 滚轮横滚 / 右键菜单） | `MainWindow.xaml.cs` 的 `TabButton_*` / `TabMenu_*` / `UpdateDragPosition`；`MainWindow.Tabs.cs` 的 `ContinueDrag` / `ProcessStripDrag` / `HandOffToWindow` / `DetachToNewWindow` / `TakeOver*Drag` / `FindTabContainer` / `ScrollStripTowardsElement` / `TabScroller_PreviewMouseWheel` / `TabStripWheelHook` / `OnTabWheelProbeTick`；菜单命令在 `MainViewModel` | 拖拽是**自己捕获鼠标**的实时状态机（不用 `DragDrop`），两态 `DragPhase`。**离开标签条立刻分窗、进入别的标签条立刻合并**；`_handOffPending` 防止预览+冒泡重复交接。落点 = `TabReorder.ResolveTargetIndex`（16px 水平滞后防抖动），是否离开标签条 = `TabReorder.IsInStrip`（垂直容差 15）。换位 = `Move → UpdateLayout() → 再读槽位`（不落地就是飘闪），让位/落回动画 = `TabStripSlideAnimator`，边缘自动滚动 = `ScrollStripTowardsElement`。**滚轮横滚**：焦点在网页时 WPF 收不到 WM_MOUSEWHEEL，靠 50ms 探针在悬停标签条期间临时装 `WH_MOUSE_LL`（`NativeMethods.InstallLowLevelMouseHook`）接管，**拖拽期间摘钩子**。拖拽状态在按下/关闭/捕获丢失/标签被移出集合时都会强制收尾（防残留捕获吃掉后续输入，见 `pitfalls.md` §7）。拆分视图右键项在 `TabMenu_Opening` 动态切换：`TabMenu_SplitWith` / `AddSplitMenuItem`。详见 `flows.md` §3.8、§3.9 |
+| 拆分视图（标签配对 / 双窗格 / 菜单） | `Browser/SplitView.cs`；`TabManager` 的 `Split` / `RestoreSplit` / `Unsplit` / `ToggleSplitLayout` / `SwapIntoSplit` / `SetSplitRatio` / `Move`（拆分对整组移动）；`BrowserContentHost.UpdateContent` / `ApplyLayout` / `OnSplitterDragCompleted`；`MainWindow.xaml` 的拆分菜单项与标签条 `SplitViewIconStyle`；`SessionStore.SnapshotSplits` | 同拆分的两个标签共享 `SplitId` 且必须相邻；`Split` 会把两者挪到一起；插入/拖进中间自动解散（`NormalizeSplits`）；跨窗口拖拽也会解散；分隔条独占 Grid 的一列/一行以避开 WebView2 airspace |
 | 窗口记忆（尺寸/位置） | `RestoreWindowPlacement` / `SaveWindowPlacement` + `Services/WindowPlacement.cs` | 只对主窗口生效；最大化存 `RestoreBounds` |
 | 边框带（可视边框 + 缩放区） | `ApplyWindowedFrame`（`OnStateChanged` / `OnLoaded` 里调用） | **最大化时归零**，把视口还给页面，见 §7 |
 | 「关于 ScBrowser」 | `Menu_About`（`MainWindow.xaml.cs`）→ 打开/复用设置页并导航到 `browser://settings#about`（锚点经 `ToNavigableUri` 保留） | 关于内容在设置页「关于 ScBrowser」卡片（`Assets/ui/settings/*`），不再弹窗 |
@@ -70,7 +71,8 @@
 | 音频指示 / 静音 | `BrowserTab.IsPlayingAudio` / `IsMuted` / `ShowAudioIcon` / `ToggleMute` | 标签条上的扬声器按钮与右键菜单都走 `ToggleMuteCommand` |
 | 后台标签休眠 | `TabManager.SuspendIdleTabs`（每分钟检查）/ `BrowserTab.SuspendAsync` / `Resume` | 30 分钟阈值；播放音频的不挂起；激活时自动唤醒 |
 | 引擎退出后重建 | `BrowserTab.LoseEngine` → `EngineDetached`；`TabManager.ReloadTab` / `TryEnsureEngineAsync` | 状态保留、只重建 WebView2；F5 / Ctrl+R 走 `ReloadTab(..., stopWhenLoading: false)`，工具栏刷新按钮保留「加载中→停止」双态 |
-| 标签迁移到新窗口 | `TabManager.ReleaseTab` / `Adopt` + `BrowserWindowManager.MoveTabToNewWindow` | 事件处理器经 `tab.Owner` 路由，迁移后不会回到旧宿主 |
+| 标签迁移到新窗口 | `TabManager.ReleaseTab` / `Adopt` + `BrowserWindowManager.MoveTabToNewWindow` | 事件处理器经 `tab.Owner` 路由，迁移后不会回到旧宿主；跨窗口迁移会解散拆分 |
+| 拆分视图 | `TabManager.Split` / `Unsplit` / `ToggleSplitLayout` / `SwapIntoSplit` / `RestoreSplit`；`BrowserContentHost.UpdateContent`；`SessionStore.SnapshotSplits` | 对齐 Chromium `split_tabs`：两个标签共用一个 `SplitId` 且相邻；状态（方向/比例）存于 `TabManager._splits`；激活时两侧都显示，点击另一侧 WebView2 通过 `GotFocus` 切换激活；会话 `Splits` 持久化（旧文件无此字段兼容） |
 | 打印 / 另存为 / 源代码 | `BrowserTab.Print` / `SavePageAsync`；`MainWindow.ViewSourceOfActivePage` | 运行时过旧时给出提示，不静默失败 |
 
 ### 2.3 内部页面（`Assets/ui/` + `Browser/WebMessageRouter.cs`）
@@ -117,7 +119,7 @@
 |---|---|---|
 | 加设置项 | `AppSettings` 加属性（**必须给默认值**） + `SettingsService.Normalize`；设置页可改的还要进 `AppSettings.CopyPreferencesFrom` | 旧配置才能平滑升级；设置页保存是「合并偏好字段」不是整体替换 |
 | 换肤 | `ThemeService.Apply` / `SwapDictionary` | 替换 `MergedDictionaries[0]` |
-| 会话保存/恢复 | `SessionStore.Save` / `Load`；`BrowserWindowManager.SaveSession(closing)` / `EnsureAutoSave`（20s 定期、内容不变不写） | 落 `session.json`（原子写）；关最后一个标签会清会话 |
+| 会话保存/恢复 | `SessionStore.Save` / `Load` / `SnapshotSplits`；`BrowserWindowManager.SaveSession(closing)` / `EnsureAutoSave`（20s 定期、内容不变不写） | 落 `session.json`（原子写）；含 URL/组/拆分视图（同对共享 `Id`）；关最后一个标签会清会话 |
 | 单实例 / 命令行网址 | `App.OnStartup`（`SingleInstance.Acquire` / `TryForward` / `StartListening`）→ `BrowserWindowManager.HandleForwardedArgsAsync`；主窗口自身网址在 `MainWindow.OnLoaded` | 锁/管道名带数据根目录哈希 |
 | 下载接管 | `DownloadManager.OnDownloadStarting` / `OnProgress` | 进度按 1% 节流落盘 |
 

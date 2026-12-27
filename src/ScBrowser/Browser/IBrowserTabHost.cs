@@ -16,6 +16,15 @@ public interface IBrowserTabHost
     /// <summary>从可视化树移除标签页的 WebView2 控件。</summary>
     void DetachTab(BrowserTab tab);
 
-    /// <summary>切换当前显示的标签页；<c>null</c> 表示无激活页（如最后一个标签被关闭）。</summary>
-    void SetActiveTab(BrowserTab? tab);
+    /// <summary>
+    /// 刷新内容区显示：<paramref name="active"/> 是当前激活页；当 <paramref name="splitFirst"/> /
+    /// <paramref name="splitSecond"/> 非空时，两者按 <paramref name="layout"/> 与
+    /// <paramref name="ratio"/> 同时显示（拆分视图），否则只显示激活页。
+    /// </summary>
+    void UpdateContent(
+        BrowserTab? active,
+        BrowserTab? splitFirst,
+        BrowserTab? splitSecond,
+        SplitViewLayout layout,
+        double ratio);
 }

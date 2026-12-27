@@ -122,6 +122,14 @@
      `TabDragScrollHandler`：被拖标签视觉边缘越过 `TabScroller` 视口边缘就滚）。
      滚动改变 panel 坐标映射，滚完要把滚动增量加回指针的 panel 坐标再算重排——
      偏移公式里滚动量自洽抵消，标签仍恒贴鼠标。
+  8. **拖拽必须能安全收尾，否则「运行久了拖不动」**：鼠标捕获若残留在已经移除/关闭的元素上，
+     WPF 会把后续鼠标输入全送进死元素，页签看起来就不再响应拖拽。约定：
+     - `OnDragElementLostMouseCapture`（只认 `e.OriginalSource == _dragElement`，因为该事件会冒泡）
+       收尾 `EndDrag()`；按下新标签前也先清理残留状态；`OnClosing` / 标签被移出集合时同样收尾；
+     - `CaptureMouse()` 失败时先 `Mouse.Capture(null)` 清残留再重试，不静默失败；
+     - **拖拽期间摘掉 `WH_MOUSE_LL` 滚轮钩子**（探针 tick 在 `_isDragging` 时直接 return），
+       否则低层钩子回调/超时会把拖拽输入链搅乱；
+     - `ResolveTabStripPanel` 校验缓存的面板仍是 `TabItems` 后代（模板重建后旧面板作废）。
 - **WebView2 SDK（1.0.4258）缺两个 Chrome 类能力**：① `CoreWebView2.StartDownloadAsync` 不存在——
   「重新下载」用**后台标签导航**触发下载接管，`DownloadStarted` 事件在下载开始后关掉临时标签
   （15 秒无下载则留给用户）；② `CoreWebView2Profile` 没有按时间范围的清除——清除浏览数据对话框的
@@ -152,3 +160,18 @@
   配套行为：Ctrl+F 首次打开时把页面选区预填进搜索框（`BrowserTab.GetSelectedTextAsync`，上限 150 字符，
   Chrome 同款）；JS 路径还会把匹配位置按文档比例画成滚动条右侧的刻度条（原生 Find 没有这个能力）。
 - **输入接管与页内查找的边界处理**（滚轮 / JSON 查看器 / Range 滚动）见 [`arch/flows.md`](arch/flows.md) §3.8。
+
+---
+
+## 8. 拆分视图的坑
+
+- **分隔条不能盖在 WebView2 上**：WebView2 是子 HWND，WPF 元素覆盖在它上面收不到鼠标（airspace）。
+  `BrowserContentHost` 把分隔条放在 Grid 独立的中间列/行（6px），两边各放一个 WebView2。
+- **星号列被 GridSplitter 改成像素**：`DragCompleted` 时按实际宽度算回比例 → 重建星号行列 → 写回模型；
+  不重建的话窗口缩放后比例不会伸缩。
+- **拆分对必须保持相邻**：插入新标签、拖普通标签到中间、跨窗口拖出都会使拆分失效 → `NormalizeSplits`
+  自动解散两侧（对齐 Chromium `InsertionBreaksSplitContiguity`）。整组拖动拆分标签时，最终下标要用
+  `Tabs.IndexOf(_dragTab)` 重读。
+- **另一侧的 WebView2 焦点切换**：`GotFocus` 只处理拆分视图中可见且非激活的那一侧；
+  `TabManager.Activate` 必须同时唤醒并确保拆分另一侧的引擎（惰性恢复/休眠/会话恢复）。
+- **图标样式只用成对令牌**：`SplitViewIconStyle` 只用 `IconBrush`，不要引入未在浅/深两套主题成对声明的键。

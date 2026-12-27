@@ -60,4 +60,34 @@ public class SessionTests
         Assert.Equal(2, normalized.Groups!.Count);
         Assert.Null(normalized.Groups[1]);
     }
+
+    [Fact]
+    public void 拆分信息应随空白标签过滤保持对齐且老会话没有_Splits_时保持为空()
+    {
+        var snapshot = SessionStore.BuildSnapshot(
+            ["https://a/", "   ", "https://b/"],
+            [null, null, null],
+            activeIndex: 0,
+            splits:
+            [
+                new SessionTabSplit("pair", "stacked", 0.4),
+                new SessionTabSplit("blank", "sideBySide", 0.5),
+                new SessionTabSplit("pair", "stacked", 0.4),
+            ]);
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(2, snapshot!.Splits!.Count);
+        Assert.Equal("pair", snapshot.Splits[0]!.Id);
+        Assert.Equal("stacked", snapshot.Splits[1]!.Layout);
+        Assert.Equal(0.4, snapshot.Splits[1]!.Ratio);
+
+        const string legacy = """
+            {"Urls":["https://a/"],"ActiveIndex":0,"SavedAt":"2026-10-01T00:00:00+00:00"}
+            """;
+        var loaded = JsonSerializer.Deserialize<SessionSnapshot>(legacy);
+        Assert.NotNull(loaded);
+        var normalized = SessionStore.Normalize(loaded!);
+        Assert.Null(normalized.Splits);
+        Assert.Single(normalized.Groups!);
+    }
 }

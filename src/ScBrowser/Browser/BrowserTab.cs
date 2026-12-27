@@ -153,6 +153,18 @@ public sealed partial class BrowserTab : ObservableObject, IDisposable
 
     partial void OnGroupNameChanged(string? value) => OnPropertyChanged(nameof(HasGroup));
 
+    /// <summary>
+    /// 所属拆分视图的标识；不在拆分视图里时为 <c>null</c>。
+    /// 同一拆分视图的两个标签共享一个 id（状态存在 <see cref="TabManager"/> 里）。
+    /// </summary>
+    [ObservableProperty]
+    private string? _splitId;
+
+    /// <summary>是否属于某个拆分视图（驱动标签条上的拆分标记）。</summary>
+    public bool IsSplit => !string.IsNullOrEmpty(SplitId);
+
+    partial void OnSplitIdChanged(string? value) => OnPropertyChanged(nameof(IsSplit));
+
     /// <summary>最近一次被激活的时间；后台标签据此判断是否可以休眠。</summary>
     public DateTime LastActivatedAt { get; private set; } = DateTime.UtcNow;
 

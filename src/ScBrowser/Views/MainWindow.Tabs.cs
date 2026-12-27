@@ -88,6 +88,9 @@ public partial class MainWindow
     /// </summary>
     private bool _handOffPending;
 
+    /// <summary>正在 EndDrag 里主动释放捕获：此时 LostMouseCapture 是预期内的，不能递归收尾。</summary>
+    private bool _endingDrag;
+
     /// <summary>Detached 阶段：指针在窗口内的锚点；窗口按它跟随鼠标，指针始终停在标签条上。</summary>
     private Point _detachedAnchor;
 
@@ -142,6 +145,14 @@ public partial class MainWindow
 
     private void OnTabWheelProbeTick(object? sender, EventArgs e)
     {
+        // 拖拽期间不收滚轮（也就没必要挂着全局钩子）：低层钩子参与输入链时，
+        // 若回调超时被系统静默摘除/或与捕获叠加，拖拽会变得不跟手甚至丢事件。
+        if (_isDragging)
+        {
+            UninstallTabWheelHook();
+            return;
+        }
+
         // 只有本应用在前台、且指针确实在标签条上时才接管；否则立即摘钩子。
         if (NativeMethods.GetForegroundProcessId() == (uint)Environment.ProcessId
             && ContainsTabStripPoint(NativeMethods.GetCursorPosition()))
@@ -258,6 +269,14 @@ public partial class MainWindow
         if (TabOf(sender) is not { } tab || sender is not FrameworkElement element || ResolveTabStripPanel() is not { } panel)
         {
             return;
+        }
+
+        // 上一次拖拽若因丢失 MouseUp / 捕获而没收尾，这里先强制清理：
+        // 否则旧的鼠标捕获会继续吃掉后续输入，表现为「页签再也不响应拖拽」。
+        if (_isDragging || _dragElement is not null)
+        {
+            Serilog.Log.Debug("开始新拖拽前清理残留拖拽状态（窗口 #{Window}）", GetHashCode());
+            EndDrag();
         }
 
         // 单标签窗口也走同一套拖拽：按住唯一的标签拖出去要能分出 / 合并到新窗口。
@@ -503,8 +522,10 @@ public partial class MainWindow
         _dragElement!.RenderTransform = _dragTransform;
         Panel.SetZIndex(_dragElement, DraggingZIndex);
         _dragElement.Opacity = 0.9;
+        UninstallTabWheelHook();
         _dragScrollTimer.Start();
 
+        _dragElement.LostMouseCapture += OnDragElementLostMouseCapture;
         if (!_dragElement.CaptureMouse())
         {
             Serilog.Log.Debug("接管拖拽(标签条)失败：鼠标捕获被拒绝，窗口 #{Window} 标签 {TabId}", GetHashCode(), tab.Id);
@@ -533,7 +554,9 @@ public partial class MainWindow
 
         _dragPhase = DragPhase.Detached;
 
-        if (!_dragElement!.CaptureMouse())
+        UninstallTabWheelHook();
+        _dragElement!.LostMouseCapture += OnDragElementLostMouseCapture;
+        if (!_dragElement.CaptureMouse())
         {
             Serilog.Log.Debug("接管拖拽(分窗)失败：鼠标捕获被拒绝，窗口 #{Window} 标签 {TabId}", GetHashCode(), tab.Id);
             EndDrag();

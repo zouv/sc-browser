@@ -157,6 +157,23 @@
                                                     </MenuItem.Icon>
                                                 </MenuItem>
 
+                                                <!-- 拆分视图：三项按当前状态在 TabMenu_Opening 里切换显隐/子项 -->
+                                                <MenuItem Header="在拆分视图中显示标签页" Tag="split-with" Click="TabMenu_SplitWith">
+                                                    <MenuItem.Icon>
+                                                        <ContentControl Style="{StaticResource SplitViewIconStyle}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="将标签页移入拆分视图" Tag="move-into-split">
+                                                    <MenuItem.Icon>
+                                                        <ContentControl Style="{StaticResource SplitViewIconStyle}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="整理拆分视图" Tag="arrange-split">
+                                                    <MenuItem.Icon>
+                                                        <ContentControl Style="{StaticResource SplitViewIconStyle}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+
                                                 <Separator />
 
                                                 <MenuItem Header="重新加载" InputGestureText="Ctrl+R"
@@ -226,10 +243,23 @@
                                             <Grid Grid.Column="1" Margin="0,0,6,0" VerticalAlignment="Center">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
+                                                <!-- 拆分视图标记 -->
+                                                <ContentControl Grid.Column="0"
+                                                                Style="{StaticResource SplitViewIconStyle}"
+                                                                Width="12"
+                                                                Height="12"
+                                                                Margin="0,0,6,0"
+                                                                VerticalAlignment="Center"
+                                                                ToolTip="拆分视图"
+                                                                Visibility="{Binding IsSplit,
+                                                                             Converter={StaticResource BoolToVisibility},
+                                                                             FallbackValue=Collapsed}" />
                                                 <!-- 标签组色点：一眼看出这页属于哪个组 -->
-                                                <Border Width="8" Height="8"
+                                                <Border Grid.Column="1"
+                                                        Width="8" Height="8"
                                                         CornerRadius="4"
                                                         Margin="0,0,6,0"
                                                         VerticalAlignment="Center"
@@ -238,7 +268,7 @@
                                                         Visibility="{Binding HasGroup,
                                                                      Converter={StaticResource BoolToVisibility},
                                                                      FallbackValue=Collapsed}" />
-                                                <TextBlock Grid.Column="1"
+                                                <TextBlock Grid.Column="2"
                                                            Text="{Binding Title}"
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" />
